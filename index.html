@@ -78,6 +78,12 @@ function tickTimers() {
     } else focusStart();
     reportFocus();
   }
+  // at night: yawn now and then, and nudge you to go to sleep every half hour while you're still active
+  if (isNight() && !busy && !F.phase && now - lastActive < 120000) {
+    if (!nextNightNudge) nextNightNudge = now + 60000;
+    if (now >= nextNightNudge) { wakeUp(); say(pick(['الوقت اتأخر، نام بقى 😴', 'كفاية سهر النهارده 🌙', 'بكرة يوم جديد، روح نام 😴']), 5); nextNightNudge = now + 30 * 60000; }
+    else if (now >= nextYawn && (P.mode === 'idle' || P.mode === 'walk')) { yawn(); nextYawn = now + (4 + Math.random() * 6) * 60000; }
+  }
   if (PREFS.waterOn && now >= nextWater && !busy) { remind('water'); nextWater = now + PREFS.waterMin * 60000; }
   if (PREFS.moveOn && now >= nextMove && !busy) {
     if (F.phase === 'focus') nextMove = F.endsAt + 30000;            // don't interrupt a focus session
@@ -85,6 +91,19 @@ function tickTimers() {
   }
 }
 const breakDance = () => F.phase === 'break' && Date.now() < F.danceUntil;
+
+// ---------- time of day ----------
+const hourNow = () => (window.__hour !== undefined ? window.__hour : new Date().getHours());
+const isNight = () => { const h = hourNow(); return h >= 0 && h < 5; };
+function timeGreeting(back) {
+  const h = hourNow();
+  if (h >= 5 && h < 12) return pick(['صباح الخير ☀️', 'صباح الفل 🌼', 'يوم جديد حلو ☀️']);
+  if (h >= 12 && h < 17) return back ? pick(['نوّرت! 👋', 'رجعت! 😊']) : pick(['أهلاً! يومك ماشي إزاي؟ 😊', 'نهارك سعيد 🌤️']);
+  if (h >= 17 && h < 24) return pick(['مساء الخير 🌙', 'مساء الفل 🌆']);
+  return pick(['لسه صاحي؟ 🌙', 'السهر وحش 😴']);
+}
+let lastActive = Date.now(), nextNightNudge = 0, nextYawn = 0, yawnT = 0;
+function yawn() { yawnT = 1.6; say(pick(['هااااام 🥱', 'النوم بيكبس 🥱', '🥱']), 1.6); sfx('yawn'); }
 
 // ---------- cartoon sound effects (made on the fly, no sound files) ----------
 let AC = null, soundOn = true;
@@ -113,6 +132,7 @@ function sfx(name, strength = 1) {
     if (name === 'happy') [523, 659, 784].forEach((f, i) => tone({ type: 'triangle', f0: f, dur: 0.12, vol: 0.06, delay: i * 0.09 }));
     if (name === 'dizzy') tone({ f0: 1300, f1: 450, dur: 0.6, vol: 0.05, vib: 70, vibF: 9 });
     if (name === 'shake') noise({ dur: 0.15, vol: 0.06, f: 2500 });
+    if (name === 'yawn') { tone({ type: 'triangle', f0: 420, f1: 520, dur: 0.35, vol: 0.04 }); tone({ type: 'triangle', f0: 520, f1: 260, dur: 0.8, vol: 0.04, delay: 0.35 }); }
   } catch (e) {}
 }
 let forceDance = false;
@@ -179,7 +199,12 @@ let petT = 0, petDir = 0, petRun = 0, petFlips = [], petting = false, petHeartT 
 let down = null, dragging = false, hovering = false, clickTimer = null, waveT = 0, dragHist = [];
 function setHover(v) { if (v !== hovering) { hovering = v; window.pet.hover(v); } }
 addEventListener('mousemove', e => {
-  if (Math.abs(e.clientX - mouse.x) + Math.abs(e.clientY - mouse.y) > 1) mouse.moved = true;
+  if (Math.abs(e.clientX - mouse.x) + Math.abs(e.clientY - mouse.y) > 1) {
+    mouse.moved = true;
+    const now = Date.now();
+    if (started && now - lastActive > 2 * 3600000) { wakeUp(); setTimeout(() => say(timeGreeting(true), 3), 400); }   // back after 2+ hours away
+    lastActive = now;
+  }
   const dxm = e.clientX - mouse.x, dym = e.clientY - mouse.y, tnow = performance.now();
   if (mouse.t) { const dtm = Math.max(4, tnow - mouse.t); mouse.spd = 0.6 * (mouse.spd || 0) + 0.4 * Math.hypot(dxm, dym) / dtm * 1000; }
   mouse.t = tnow;
@@ -337,12 +362,14 @@ function physics(dt) {
   // focus session: sit calmly next to you, no walking, no sleeping
   if (F.phase === 'focus') { if (P.mode !== 'focus') squash = 0.15; P.mode = 'focus'; P.vx = 0; P.rest = 0; mouse.moved = false; return; }
   if (P.mode === 'focus') P.mode = 'idle';
+  if (yawnT > 0) { P.vx = 0; P.mode = 'idle'; return; }          // stop for a moment to yawn
   // resting: no mouse movement for a while -> sit, then sleep
   if (mouse.moved || dancing) { if (mouse.moved && (P.mode === 'sit' || P.mode === 'sleep')) wakeUp(); P.rest = 0; }
   else if (P.mode === 'idle' || P.mode === 'sit' || P.mode === 'sleep') P.rest += dt;
   mouse.moved = false;
-  if (!dancing && P.rest > 20) {
-    const want = P.rest > 50 ? 'sleep' : 'sit';
+  const sitAfter = isNight() ? 10 : 20, sleepAfter = isNight() ? 25 : 50;
+  if (!dancing && P.rest > sitAfter) {
+    const want = P.rest > sleepAfter ? 'sleep' : 'sit';
     if (P.mode !== want) say(want === 'sleep' ? CFG.sleep : pick(CFG.sit), 2.2);
     P.mode = want; P.vx = 0; return;
   }
@@ -414,7 +441,7 @@ function frame(now) {
   listen(dt); tickTimers(); physics(dt);
   const D = BASE_D * scale, m = P.mode, standH = META.stand.h * D;
   nextBlink -= dt; if (nextBlink < 0) { blinkT = 0.14; nextBlink = 2 + Math.random() * 3.5; }
-  blinkT -= dt; waveT -= dt; shakeT -= dt; petT -= dt;
+  blinkT -= dt; waveT -= dt; shakeT -= dt; petT -= dt; yawnT -= dt;
   // petting starts / stops
   const canPet = P.onGround && (m === 'idle' || m === 'walk' || m === 'sit');
   if (petT > 0 && canPet && !petting) { petting = true; sfx('happy'); say(pick(CFG.pet || ['هيهي 😊', 'بحبك ❤️', 'كمان كمان 😄', 'ده لطيف 🥰']), 1.8); }
@@ -466,7 +493,8 @@ function frame(now) {
       name = m; sy = 1 + Math.sin(t * (m === 'sleep' ? 1.3 : 2)) * 0.01;
       if (m === 'sleep') { zT -= dt; if (zT < 0) { zT = 1.1; emit('z', 1, P.x + 30 * scale, P.y - META[sprite('sleep')].h * D * 0.9); } }
     } else {
-      name = waveT > 0 ? 'wave' : (blinkT > 0 || petting ? 'blink' : 'stand');
+      name = waveT > 0 ? 'wave' : (blinkT > 0 || petting || yawnT > 0 ? 'blink' : 'stand');
+      if (yawnT > 0) { const q = Math.sin(Math.PI * Math.min(1, (1.6 - yawnT) / 1.6)); sy *= 1 + 0.05 * q; sx *= 1 - 0.02 * q; }
       if (petting) { sy *= 1 + Math.sin(t * 9) * 0.015; }
       if (shakeT > 0) { rot += Math.sin(t * 55) * 0.07 * (shakeT / 0.5); sx *= 1 + Math.sin(t * 55) * 0.03; }
       sy = 1 + Math.sin(t * 2.2) * 0.01; sx = 1 - Math.sin(t * 2.2) * 0.005;
@@ -554,5 +582,5 @@ function frame(now) {
   }
   requestAnimationFrame(frame);
 }
-function start() { started = true; startAudio(); requestAnimationFrame(frame); setTimeout(() => say(CFG.welcome || 'أهلاً! 👋', 3), 1200); }
+function start() { started = true; startAudio(); requestAnimationFrame(frame); setTimeout(() => say(CFG.welcome || 'أهلاً! 👋', 2.5), 1200); setTimeout(() => say(timeGreeting(false), 3), 4000); }
 </script></body></html>
