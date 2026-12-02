@@ -28,7 +28,7 @@
   textarea{width:100%;min-height:90px;background:var(--card);border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:10px;font:inherit}
   footer{position:fixed;bottom:0;left:0;right:0;background:#101217ee;border-top:1px solid var(--line);padding:14px 24px;display:flex;gap:12px;align-items:center}
   #status{color:var(--mute);flex:1}
-  #prompts{display:none;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:10px}
+  #prompts{display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:10px}
   #prompts pre{white-space:pre-wrap;direction:ltr;text-align:left;background:#0f1116;border-radius:8px;padding:10px;margin:6px 0;font:12px Consolas,monospace}
   .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
   label.chk{color:var(--mute);font-size:12px;display:flex;gap:6px;align-items:center}
@@ -41,6 +41,16 @@
 </header>
 <main>
   <div id="prompts">
+    <div style="font-weight:600;margin-bottom:6px">⭐ الأسهل: صورة واحدة فيها كل الأوضاع</div>
+    <div>ارفع صورة الشخصية كـ reference في Gemini أو ChatGPT والصق البرومبت ده. لما تحمّل الصورة هنا، <b>الأوضاع هتتوزّع على الخانات لوحدها</b>.</div>
+    <pre id="sheetPrompt">Character pose sheet of the same character as the reference image: same face, same hair, same outfit, same art style and colors in every pose.
+12 full-body poses arranged in a neat grid of 4 columns and 3 rows, evenly spaced, the character the SAME SIZE in every pose, no overlapping, no labels, no numbers, no text, plain solid pure white background, no shadows.
+Row 1: (1) standing still facing the viewer, relaxed; (2) the exact same standing pose with eyes closed; (3) waving hello with one hand; (4) jumping in the air with both arms up.
+Row 2, all walking to the RIGHT in side view: (5) left leg stepping forward, right leg behind; (6) legs together under the body, back foot lifted slightly; (7) right leg stepping forward, left leg behind; (8) being lifted up, surprised face, arms out, legs dangling.
+Row 3: (9) dancing with the left arm raised; (10) dancing with the right arm raised; (11) sitting on the floor, relaxed; (12) sleeping while sitting, eyes closed.</pre>
+    <button data-copy="sheetPrompt" class="primary">انسخ برومبت الشيت</button>
+    <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+    <div style="font-weight:600;margin-bottom:6px">أو كل وضع في صورة لوحده</div>
     <div>اعمل الصور في Gemini أو ChatGPT. ارفع صورة الشخصية الأساسية كـ reference، وحط الوضع مكان <b>[POSE]</b>. الأحسن تطلب كل وضع في صورة لوحده، على <b>خلفية بيضا</b>.</div>
     <pre id="basePrompt">Same character as the reference image, same face, same outfit, same art style and colors. Full body, centered, whole character visible from head to feet, plain solid pure white background, no shadow, no other objects, no text. Pose: [POSE]</pre>
     <button data-copy="basePrompt">انسخ البرومبت الأساسي</button>
@@ -95,7 +105,7 @@ const figures = [];           // { canvas, url }
 let selectedFig = null, busy = 0;
 
 // ---------- prompts panel ----------
-$('#showPrompts').onclick = () => { const p = $('#prompts'); p.style.display = p.style.display === 'block' ? 'none' : 'block'; };
+$('#showPrompts').onclick = () => { const p = $('#prompts'); p.style.display = getComputedStyle(p).display === 'none' ? 'block' : 'none'; };
 $('#poseList').innerHTML = SLOTS.map(s => `<div class="row" style="margin:4px 0"><button data-pose="${s.pose}">نسخ</button><span>${s.name}: <span style="direction:ltr;unicode-bidi:embed;color:#9aa0b4">${s.pose}</span></span></div>`).join('');
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -134,7 +144,7 @@ function refresh() {
   const n = Object.keys(assigned).length;
   $('#save').disabled = !assigned.stand || busy > 0;
   $('#status').textContent = busy > 0 ? '⏳ بشيل الخلفية...' : !assigned.stand ? 'محتاج على الأقل صورة "واقف".' :
-    `${n} من ${SLOTS.length} خانة جاهزة. الخانات الفاضية هتاخد أقرب صورة ليها.`;
+    (sheetNote ? sheetNote + '  ' : '') + `${n} من ${SLOTS.length} خانة جاهزة. الخانات الفاضية هتاخد أقرب صورة ليها.`;
 }
 
 // ---------- tray of cut-out figures ----------
@@ -162,13 +172,22 @@ async function addFiles(files) {
       const url = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
       const figs = await cutOut(url, $('#holes').checked);
       const idx = figs.map(addFigureToTray);
-      if (pendingSlot && idx.length === 1) assign(pendingSlot, figures[idx[0]].canvas);
+      if (idx.length >= 10) autoAssign(idx);
+      else if (pendingSlot && idx.length === 1) assign(pendingSlot, figures[idx[0]].canvas);
       else if (pendingSlot && idx.length > 1) selectFig(idx[0]);
     } catch (err) { console.error(err); alert('مقدرتش أقرا الصورة دي 😕'); }
     busy--; refresh();
   }
   pendingSlot = null;
 }
+
+// a pose sheet made with the sheet prompt: poses come in a known order
+const SHEET_ORDER = ['stand', 'blink', 'wave', 'jump', 'walk_r1', 'walk_r3', 'walk_r2', 'lifted', 'dance_a', 'dance_c', 'sit', 'sleep'];
+function autoAssign(idx) {
+  idx.slice(0, SHEET_ORDER.length).forEach((fi, k) => assign(SHEET_ORDER[k], figures[fi].canvas));
+  sheetNote = `✨ وزّعت ${Math.min(idx.length, SHEET_ORDER.length)} وضع على الخانات تلقائياً. راجعهم، ولو فيه واحد غلط اسحب الصح مكانه.`;
+}
+let sheetNote = '';
 
 // ---------- background removal ----------
 const loadImg = url => new Promise((r, j) => { const im = new Image(); im.onload = () => r(im); im.onerror = j; im.src = url; });
@@ -278,11 +297,14 @@ async function cutOut(url, removeHoles) {
     o.putImageData(od, 0, 0);
     const cc = document.createElement('canvas'); cc.width = maxX - minX + 1; cc.height = maxY - minY + 1;
     cc.getContext('2d').drawImage(oc, -minX, -minY);
-    out.push({ c: cc, x: b[0], y: b[1] });
+    out.push({ c: cc, cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2, h: b[3] - b[1] });
   });
   // reading order: rows top to bottom, then right-to-left? keep left-to-right like the sheet
-  const rowH = H / 4;
-  out.sort((a, b) => (Math.floor(a.y / rowH) - Math.floor(b.y / rowH)) || (a.x - b.x));
+  // reading order of a sheet: group into rows by vertical centre, then left to right
+  const medH = out.map(o => o.h).sort((a, b) => a - b)[out.length >> 1] || 1;
+  out.sort((a, b) => a.cy - b.cy);
+  let row = 0, last = -1e9; for (const o of out) { if (o.cy - last > medH * 0.5) { row++; } o.row = row; last = o.cy; }
+  out.sort((a, b) => (a.row - b.row) || (a.cx - b.cx));
   return out.map(o => o.c);
 }
 
