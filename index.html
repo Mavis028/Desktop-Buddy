@@ -39,7 +39,7 @@ function resize() { viewSize = 0; }
 addEventListener('resize', resize); resize();
 
 // ---------- character state ----------
-const P = { x: innerWidth - 250, y: -40, vx: 0, vy: 0, onGround: false, facing: -1, mode: 'air',
+const P = { x: innerWidth - 250, y: innerHeight - 320, vx: 0, vy: 0, onGround: false, facing: -1, mode: 'air',
             rest: 0, nearT: 0, jumpCd: 0, idleT: 3, walkTarget: null };
 const ground = () => innerHeight - 2;
 
@@ -180,7 +180,9 @@ let down = null, dragging = false, hovering = false, clickTimer = null, waveT = 
 function setHover(v) { if (v !== hovering) { hovering = v; window.pet.hover(v); } }
 addEventListener('mousemove', e => {
   if (Math.abs(e.clientX - mouse.x) + Math.abs(e.clientY - mouse.y) > 1) mouse.moved = true;
-  const dxm = e.clientX - mouse.x;
+  const dxm = e.clientX - mouse.x, dym = e.clientY - mouse.y, tnow = performance.now();
+  if (mouse.t) { const dtm = Math.max(4, tnow - mouse.t); mouse.spd = 0.6 * (mouse.spd || 0) + 0.4 * Math.hypot(dxm, dym) / dtm * 1000; }
+  mouse.t = tnow;
   mouse.x = e.clientX; mouse.y = e.clientY;
   if (!dragging) setHover(hitTest(mouse.x, mouse.y));
   // petting: rubbing the mouse left and right over her
@@ -209,6 +211,7 @@ addEventListener('mouseup', e => {
     // a bit of extra oomph so a quick flick really throws her
     P.vx = Math.max(-60, Math.min(60, vx * 1.3)); P.vy = Math.max(-60, Math.min(60, vy * 1.3));
     P.mode = 'air'; P.onGround = false;
+    if (P.shaken) { P.dizzyNext = true; P.shaken = false; } shakeFlips = []; P.sx = P.sy = 0;
     setHover(hitTest(mouse.x, mouse.y));
   } else if (down) {
     if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; wakeUp(); jump(1.1); say(CFG.jump || 'هوب! 🦘', 1.2); }
@@ -261,6 +264,19 @@ function listen(dt) {
   if ((forceDance || breakDance()) && !musicOn) { fakeBeat += dt; if (fakeBeat > 0.5) { fakeBeat = 0; onBeat(0.6); } }
 }
 
+// ---------- chase game: wave the mouse fast near her and she tries to catch it ----------
+function cursorInHands() {
+  if (!drawn || !META.stand) return false;
+  const D = BASE_D * scale, w = META.stand.w * D, h = META.stand.h * D;
+  return Math.abs(mouse.x - drawn.px) < w * 0.5 && mouse.y < drawn.py && mouse.y > drawn.py - h;
+}
+function caught() {
+  P.chaseT = 0; P.chaseCd = 10;
+  say(pick(CFG.caught || ['مسكتك! 😆', 'هاااا مسكتك 🎉', 'أنا الأسرع 😎']), 2.2); sfx('happy');
+  emit('heart', 8, P.x, P.y - META.stand.h * BASE_D * scale * 0.9);
+  if (P.onGround) { P.jumpCd = 0; jump(0.9); }
+}
+
 // ---------- cartoon crashes ----------
 function splat(side, x) {
   P.mode = 'splat'; P.splat = side; P.splatT = 0; P.vx = P.vy = 0; P.x = x;
@@ -268,7 +284,7 @@ function splat(side, x) {
   sfx('splat'); say(pick(CFG.splat || ['آآآي! 😵', 'طاخ! 💥', 'أوبس 🙈']), 1.6);
 }
 function startDizzy() { P.mode = 'dizzy'; P.dizzyT = 0; P.dizzyNext = false; P.onGround = true; P.vx = 0; sfx('dizzy'); }
-let shakeT = 0;
+let shakeT = 0, shakeFlips = [];
 
 // ---------- physics ----------
 function physics(dt) {
@@ -280,6 +296,13 @@ function physics(dt) {
   if (P.mode === 'drag') {
     dragHist.push({ x: mouse.x, y: mouse.y, t: performance.now() }); if (dragHist.length > 6) dragHist.shift();
     P.vx = dragHist.length > 1 ? mouse.x - dragHist[dragHist.length - 2].x : 0;
+    const vy = dragHist.length > 1 ? mouse.y - dragHist[dragHist.length - 2].y : 0, now = performance.now();
+    // shaking her: count quick back-and-forth moves (sideways or up-down)
+    for (const [v, key] of [[P.vx, 'sx'], [vy, 'sy']]) {
+      if (Math.abs(v) > 5) { const d = Math.sign(v); if (P[key] && d !== P[key]) shakeFlips.push(now); P[key] = d; }
+    }
+    while (shakeFlips.length && now - shakeFlips[0] > 1500) shakeFlips.shift();
+    if (shakeFlips.length >= 6 && !P.shaken) { P.shaken = true; sfx('dizzy'); say(pick(CFG.shaken || ['كفاية! 😵‍💫', 'بالراحة! 😖', 'الدنيا بتلف 🌀']), 1.8); }
     return;
   }
   if (P.mode === 'splat') {                      // stuck flat on a screen edge, cartoon style
@@ -295,6 +318,7 @@ function physics(dt) {
     if (P.x < minX) { if (P.vx < -HARD) return splat('left', minX); P.x = minX; P.vx = Math.abs(P.vx) * 0.6; sfx('thud', 0.3); }
     if (P.x > maxX) { if (P.vx > HARD) return splat('right', maxX); P.x = maxX; P.vx = -Math.abs(P.vx) * 0.6; sfx('thud', 0.3); }
     if (P.y - head < 0 && P.vy < 0) { if (P.vy < -6) return splat('top', P.x); P.y = head; P.vy = Math.abs(P.vy) * 0.3; }
+    if (P.chaseT > 0 && P.chaseT < 5.4 && cursorInHands()) caught();
     if (P.y >= G) {
       P.y = G; const impact = P.vy; squash = Math.max(squash, Math.min(1, impact / 30));
       if (impact > 6) sfx('thud', impact / 30);
@@ -324,13 +348,34 @@ function physics(dt) {
   }
   if (dancing) { P.mode = 'dance'; P.vx = 0; return; }
 
+  // start a chase when the mouse zooms past close to her
+  P.chaseCd = (P.chaseCd || 0) - dt;
+  if (!(P.chaseT > 0) && P.chaseCd < 0 && (mouse.spd || 0) > 1500 && Math.abs(mouse.x - P.x) < 350 && mouse.y > G - 450 && petT <= 0) {
+    P.chaseT = 6; say(pick(CFG.chase || ['هاه! هامسكك 😼', 'استنى عندك! 🏃', 'تعالى هنا! 😆']), 1.6); sfx('hello');
+  }
+  if (P.chaseT > 0) {
+    P.chaseT -= dt;
+    if (P.chaseT < 5.4 && cursorInHands()) { caught(); return; }    // a moment's head start before she can catch it
+    if (P.chaseT <= 0) { P.chaseCd = 8; say(pick(CFG.giveUp || ['مش لاحقاك 😮‍💨', 'تعبت! 😅', 'ماشي المرة الجاية 😤']), 1.8); }
+    else {
+      const dx = mouse.x - P.x, head = META.stand.h * BASE_D * scale;
+      // cursor above her head and close: jump for it
+      if (Math.abs(dx) < 160 * scale / 0.6 && mouse.y < P.y - head * 0.9 && P.jumpCd < 0) { P.jumpCd = 0.9; jump(1.15); P.vx = Math.sign(dx || 1) * 5; return; }
+      const want = Math.sign(dx) * Math.min(6.5 * (0.6 + 0.4 * scale / 0.75), Math.abs(dx) / 6 + 0.5);
+      P.vx += (want - P.vx) * Math.min(1, 0.25 * k); if (Math.abs(dx) > 4) P.facing = Math.sign(dx);
+      P.mode = Math.abs(P.vx) > 0.3 ? 'walk' : 'idle';
+      P.x = Math.max(minX, Math.min(maxX, P.x + P.vx * k));
+      return;
+    }
+  }
+
   let target = null;
   if (follow && mouse.x >= 0) {
     const dx = mouse.x - P.x;
     if (Math.abs(dx) > 110 * scale) target = mouse.x;
     const bodyTop = P.y - META.stand.h * BASE_D * scale;
     const near = Math.abs(dx) < 70 * scale && mouse.y > bodyTop - 40 && mouse.y < P.y;
-    P.nearT = near && petT <= 0 ? P.nearT + dt : 0;
+    P.nearT = near && petT <= 0 && !(P.chaseT > 0) ? P.nearT + dt : 0;
     if (P.nearT > 1.2 && P.jumpCd < 0) { jump(1); P.jumpCd = 2.5; P.nearT = 0; return; }
   } else {
     P.idleT -= dt;
@@ -453,8 +498,8 @@ function frame(now) {
   drawn = { name, px: px + ox, py: py + oy, sx, sy, rot, pivot };
 
   // dizzy: little stars circling her head
-  if (m === 'dizzy') {
-    const headY = py - standH * 0.97, rx = META.stand.w * D * 0.32;
+  if (m === 'dizzy' || (m === 'drag' && P.shaken)) {
+    const headY = m === 'drag' ? py - standH * 0.42 : py - standH * 0.97, rx = META.stand.w * D * 0.32;
     for (let k2 = 0; k2 < 3; k2++) {
       const a = t * 5 + k2 * Math.PI * 2 / 3, sxp = px + ox + Math.cos(a) * rx, syp = headY + Math.sin(a) * 6 * scale / 0.75;
       starShape(sxp, syp, (6 + 2 * Math.sin(a)) * (0.6 + scale * 0.6), Math.sin(a) > 0 ? 1 : 0.55);
