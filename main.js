@@ -6,6 +6,8 @@ const path = require('path');
 const fs = require('fs');
 
 if (!app.requestSingleInstanceLock()) app.quit();
+// cartoon sound effects play without waiting for a click
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 const SIZES = { small: 0.45, medium: 0.6, large: 0.75 };
 const BUILTIN = ['girl', 'chef'];
@@ -18,7 +20,7 @@ function saveSettings(o) { try { fs.writeFileSync(settingsFile(), JSON.stringify
 
 const saved = loadSettings();
 let sizeName = SIZES[saved.size3] ? saved.size3 : 'small';     // small is the default size
-let follow = saved.follow !== false, forceDance = false;
+let follow = saved.follow !== false, forceDance = false, sound = saved.sound !== false;
 let current = saved.character || 'girl';
 let win, tray, maker, makerEdit = null, ignoring = true;
 
@@ -149,14 +151,14 @@ function createWindow() {
   win.setAlwaysOnTop(true, 'screen-saver');
   win.setIgnoreMouseEvents(true, { forward: true });
   win.loadFile('index.html');
-  win.webContents.on('did-finish-load', () => { win.webContents.send('settings', { scale: SIZES[sizeName], follow }); sendCharacter(); });
+  win.webContents.on('did-finish-load', () => { win.webContents.send('settings', { scale: SIZES[sizeName], follow, sound }); sendCharacter(); });
   win.once('ready-to-show', () => win.showInactive());
   const fit = () => { const a = area(); win.setBounds({ x: a.x, y: a.y, width: a.width, height: a.height }); };
   screen.on('display-metrics-changed', fit); screen.on('display-added', fit); screen.on('display-removed', fit);
 }
 
 const cmd = (type, value) => win && win.webContents.send('cmd', { type, value });
-function setSize(name) { sizeName = name; saveSettings({ size3: name }); win.webContents.send('settings', { scale: SIZES[name], follow }); }
+function setSize(name) { sizeName = name; saveSettings({ size3: name }); win.webContents.send('settings', { scale: SIZES[name], follow, sound }); }
 
 // mouse goes through the window everywhere except over the character
 ipcMain.on('hover', (_e, over) => {
@@ -180,6 +182,7 @@ function buildMenu() {
     ] },
     { type: 'separator' },
     { label: 'المشي ورا الماوس  (Follow mouse)', type: 'checkbox', checked: follow, click: (i) => { follow = i.checked; saveSettings({ follow }); cmd('follow', follow); } },
+    { label: '🔊 أصوات  (Sounds)', type: 'checkbox', checked: sound, click: (i) => { sound = i.checked; saveSettings({ sound }); cmd('sound', sound); } },
     { label: 'رقص  (Dance)', type: 'checkbox', checked: forceDance, click: (i) => { forceDance = i.checked; cmd('dance', forceDance); } },
     { label: 'نط  (Jump)', click: () => cmd('jump') },
     { label: 'راحة  (Rest)', click: () => cmd('sit') },
