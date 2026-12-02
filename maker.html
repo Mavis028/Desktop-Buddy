@@ -24,6 +24,7 @@
        background:repeating-conic-gradient(#2a2e3b 0 25%,#232633 0 50%) 0 0/16px 16px}
   .slot .pic img{max-width:100%;max-height:146px} .slot .pic .plus{margin:auto;color:var(--mute);font-size:28px}
   .req{position:absolute;top:8px;left:8px;background:var(--acc);color:#fff;font-size:10px;border-radius:6px;padding:1px 6px}
+  .slot .wbtn{display:none;font-size:11px;padding:3px 8px;margin-top:2px}
   .slot .x{position:absolute;top:6px;right:8px;color:var(--mute);cursor:pointer;display:none} .slot.has .x{display:block}
   textarea{width:100%;min-height:90px;background:var(--card);border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:10px;font:inherit}
   footer{position:fixed;bottom:0;left:0;right:0;background:#101217ee;border-top:1px solid var(--line);padding:14px 24px;display:flex;gap:12px;align-items:center}
@@ -60,7 +61,7 @@ Row 3: (9) dancing with the left arm raised; (10) dancing with the right arm rai
   <div class="step">١. <b>حمّل الصور</b>، وممكن صورة فيها كذا وضع (البرنامج هيقسّمها)</div>
   <div class="row">
     <button class="primary" id="pick">📂 اختار صور</button>
-    <label class="chk"><input type="checkbox" id="holes" checked> شيل الأبيض اللي بين الشعر والإيدين</label>
+    <label class="chk"><input type="checkbox" id="holes" checked> شيل كمان الأبيض اللي بين الشعر والإيدين (لو هدوم الشخصية بيضا شيل العلامة)</label>
     <input type="file" id="file" accept="image/*" multiple hidden>
   </div>
   <div id="tray" style="margin-top:10px"><div class="empty">اسحب الصور هنا أو دوس "اختار صور"<br>هتظهر هنا من غير خلفية</div></div>
@@ -100,8 +101,11 @@ const SLOTS = [
 ];
 const TARGET_H = { stand: 420, blink: 420, wave: 420, walk: 418, jump: 430, lifted: 440, dance_a: 450, dance_c: 450, sit: 330, sleep: 330 };
 const $ = s => document.querySelector(s);
-const assigned = {};          // slot id -> canvas (cut-out figure)
-const figures = [];           // { canvas, url }
+const assigned = {};          // slot id -> figure
+const figures = [];           // figure: { canvas, full, plain, holes, fromBase }
+//   full  = white removed around the character AND in the gaps inside it (hair, between arms)
+//   plain = white removed only around the character (keeps white clothes, eyes, etc.)
+let editing = null;           // { char, editId, builtin } when editing an existing character
 let selectedFig = null, busy = 0;
 
 // ---------- prompts panel ----------
@@ -117,28 +121,39 @@ document.addEventListener('click', e => {
 $('#slots').innerHTML = SLOTS.map(s => `
   <div class="slot" data-id="${s.id}">${s.req ? '<span class="req">مطلوب</span>' : ''}<span class="x" title="شيل">✕</span>
     <div class="name">${s.name}</div><div class="hint">${s.hint}</div>
-    <div class="pic"><span class="plus">+</span></div></div>`).join('');
+    <div class="pic"><span class="plus">+</span></div>
+    <button class="wbtn" title="لو اتشال أبيض من الشخصية نفسها (هدوم بيضا مثلاً) دوس هنا">⚪ رجّع الأبيض</button></div>`).join('');
 document.querySelectorAll('.slot').forEach(el => {
   const id = el.dataset.id;
   el.querySelector('.pic').onclick = () => {
-    if (selectedFig !== null) { assign(id, figures[selectedFig].canvas); selectFig(null); }
+    if (selectedFig !== null) { assign(id, figures[selectedFig]); selectFig(null); }
     else { pendingSlot = id; $('#file').click(); }
   };
   el.querySelector('.x').onclick = () => { delete assigned[id]; renderSlot(id); refresh(); };
+  el.querySelector('.wbtn').onclick = () => toggleHoles(assigned[id]);
   el.addEventListener('dragover', e => { e.preventDefault(); el.classList.add('drop'); });
   el.addEventListener('dragleave', () => el.classList.remove('drop'));
   el.addEventListener('drop', async e => {
     e.preventDefault(); el.classList.remove('drop');
     const fi = e.dataTransfer.getData('fig');
-    if (fi !== '') { assign(id, figures[+fi].canvas); return; }
+    if (fi !== '') { assign(id, figures[+fi]); return; }
     if (e.dataTransfer.files.length) { pendingSlot = id; await addFiles(e.dataTransfer.files); }
   });
 });
-function assign(id, canvas) { assigned[id] = canvas; renderSlot(id); refresh(); }
+function assign(id, fig) { assigned[id] = fig; renderSlot(id); refresh(); }
 function renderSlot(id) {
-  const el = document.querySelector(`.slot[data-id="${id}"]`), pic = el.querySelector('.pic');
-  if (assigned[id]) { pic.innerHTML = `<img src="${assigned[id].toDataURL()}">`; el.classList.add('has'); }
+  const el = document.querySelector(`.slot[data-id="${id}"]`), pic = el.querySelector('.pic'), fig = assigned[id], w = el.querySelector('.wbtn');
+  if (fig) { pic.innerHTML = `<img src="${fig.url || (fig.url = fig.canvas.toDataURL())}">`; el.classList.add('has'); }
   else { pic.innerHTML = '<span class="plus">+</span>'; el.classList.remove('has'); }
+  // the switch only shows when the two versions really differ
+  w.style.display = fig && fig.plain && fig.differs ? 'inline-block' : 'none';
+  if (fig) w.textContent = fig.holes ? '⚪ رجّع الأبيض' : '✂️ شيل الأبيض اللي جوه';
+}
+function toggleHoles(fig) {
+  if (!fig || !fig.plain) return;
+  fig.holes = !fig.holes; fig.canvas = fig.holes ? fig.full : fig.plain; fig.url = fig.canvas.toDataURL(); fig.fromBase = false;
+  const k = figures.indexOf(fig); if (k >= 0) tray.children[k].querySelector('img').src = fig.url;
+  for (const id in assigned) if (assigned[id] === fig) renderSlot(id);
 }
 function refresh() {
   const n = Object.keys(assigned).length;
@@ -155,8 +170,10 @@ const tray = $('#tray');
 tray.addEventListener('dragover', e => e.preventDefault());
 tray.addEventListener('drop', async e => { e.preventDefault(); if (e.dataTransfer.files.length) { pendingSlot = null; await addFiles(e.dataTransfer.files); } });
 function selectFig(i) { selectedFig = i; document.querySelectorAll('.fig').forEach((f, k) => f.classList.toggle('sel', k === i)); }
-function addFigureToTray(canvas) {
-  const i = figures.length, url = canvas.toDataURL(); figures.push({ canvas, url });
+function addFigureToTray(v) {
+  const holes = $('#holes').checked, canvas = holes ? v.full : v.plain;
+  const fig = { full: v.full, plain: v.plain, differs: v.differs, holes, canvas, url: canvas.toDataURL() };
+  const i = figures.length, url = fig.url; figures.push(fig);
   if (tray.querySelector('.empty')) tray.innerHTML = '';
   const d = document.createElement('div'); d.className = 'fig'; d.draggable = true; d.innerHTML = `<img src="${url}">`;
   d.onclick = () => selectFig(selectedFig === i ? null : i);
@@ -170,10 +187,10 @@ async function addFiles(files) {
     busy++; refresh();
     try {
       const url = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
-      const figs = await cutOut(url, $('#holes').checked);
+      const figs = await cutOut(url);
       const idx = figs.map(addFigureToTray);
       if (idx.length >= 10) autoAssign(idx);
-      else if (pendingSlot && idx.length === 1) assign(pendingSlot, figures[idx[0]].canvas);
+      else if (pendingSlot && idx.length === 1) assign(pendingSlot, figures[idx[0]]);
       else if (pendingSlot && idx.length > 1) selectFig(idx[0]);
     } catch (err) { console.error(err); alert('مقدرتش أقرا الصورة دي 😕'); }
     busy--; refresh();
@@ -184,7 +201,7 @@ async function addFiles(files) {
 // a pose sheet made with the sheet prompt: poses come in a known order
 const SHEET_ORDER = ['stand', 'blink', 'wave', 'jump', 'walk_r1', 'walk_r3', 'walk_r2', 'lifted', 'dance_a', 'dance_c', 'sit', 'sleep'];
 function autoAssign(idx) {
-  idx.slice(0, SHEET_ORDER.length).forEach((fi, k) => assign(SHEET_ORDER[k], figures[fi].canvas));
+  idx.slice(0, SHEET_ORDER.length).forEach((fi, k) => assign(SHEET_ORDER[k], figures[fi]));
   sheetNote = `✨ وزّعت ${Math.min(idx.length, SHEET_ORDER.length)} وضع على الخانات تلقائياً. راجعهم، ولو فيه واحد غلط اسحب الصح مكانه.`;
 }
 let sheetNote = '';
@@ -227,7 +244,7 @@ function label(mask, W, H, conn8) {      // connected components of mask==1
   }
   return { lab, sizes, n };
 }
-async function cutOut(url, removeHoles) {
+async function cutOut(url) {
   const img = await loadImg(url);
   const k = Math.min(1, 1600 / Math.max(img.width, img.height));
   const W = Math.round(img.width * k), H = Math.round(img.height * k);
@@ -243,42 +260,45 @@ async function cutOut(url, removeHoles) {
   const touches = new Uint8Array(L.n + 1);
   for (let i = 0; i < W; i++) { touches[L.lab[i]] = 1; touches[L.lab[(H - 1) * W + i]] = 1; }
   for (let j = 0; j < H; j++) { touches[L.lab[j * W]] = 1; touches[L.lab[j * W + W - 1]] = 1; }
-  const isBg = new Uint8Array(W * H);
-  for (let p = 0; p < W * H; p++) if (L.lab[p] && touches[L.lab[p]]) isBg[p] = 1;
+  // outside = background colour connected to the picture's border (the white AROUND the character)
+  const outer = new Uint8Array(W * H);
+  for (let p = 0; p < W * H; p++) if (L.lab[p] && touches[L.lab[p]]) outer[p] = 1;
   // figures = everything that is not outside background
-  const fg = new Uint8Array(W * H); for (let p = 0; p < W * H; p++) fg[p] = isBg[p] ? 0 : 1;
+  const fg = new Uint8Array(W * H); for (let p = 0; p < W * H; p++) fg[p] = outer[p] ? 0 : 1;
   const F = label(fg, W, H, true);
   const biggest = Math.max(...F.sizes.slice(1));
   const keepFig = F.sizes.map((s, i) => i > 0 && s > biggest * 0.15);
-  // figure bounding boxes
   const bb = F.sizes.map(() => [1e9, 1e9, -1, -1]);
   for (let p = 0; p < W * H; p++) { const f = F.lab[p]; if (!f) continue; const xx = p % W, yy = (p / W) | 0, b = bb[f];
     if (xx < b[0]) b[0] = xx; if (yy < b[1]) b[1] = yy; if (xx > b[2]) b[2] = xx; if (yy > b[3]) b[3] = yy; }
-  // pockets of background colour inside a figure (between hair strands, arm and body...)
-  if (removeHoles) {
-    const ai = await aiMask(img, W, H);
-    const st = {};    // pocket label -> stats
+
+  // pockets of background colour INSIDE a figure: gaps between hair strands or between arm and body
+  // (should go) versus white parts of the character itself, like eyes, teeth, shoes, a white shirt (should stay)
+  const full = outer.slice(), dropped = new Uint32Array(F.sizes.length);
+  const ai = await aiMask(img, W, H);
+  if (ai) {
+    const st = {};
     for (let p = 0; p < W * H; p++) { const l = L.lab[p]; if (!l || touches[l]) continue;
       let s = st[l]; if (!s) s = st[l] = { n: 0, ai: 0, x0: 1e9, y0: 1e9, x1: -1, y1: -1, fig: F.lab[p] };
-      const xx = p % W, yy = (p / W) | 0; s.n++; s.ai += ai ? ai[p] : 255;
+      const xx = p % W, yy = (p / W) | 0; s.n++; s.ai += ai[p];
       if (xx < s.x0) s.x0 = xx; if (yy < s.y0) s.y0 = yy; if (xx > s.x1) s.x1 = xx; if (yy > s.y1) s.y1 = yy; }
     const drop = new Set();
-    for (const l in st) { const s = st[l]; if (s.n < 4 || !ai) continue;
+    for (const l in st) { const s = st[l]; if (s.n < 4) continue;
       const w = s.x1 - s.x0 + 1, h = s.y1 - s.y0 + 1, fill = s.n / (w * h), asp = w / h, b = bb[s.fig];
       const rel = ((s.y0 + s.y1) / 2 - b[1]) / Math.max(1, b[3] - b[1]), figH = b[3] - b[1];
       const eyeLike = fill > 0.5 && asp > 0.45 && asp < 3.4 && h < figH * 0.17 && rel > 0.08 && rel < 0.5;   // one eye, or two eyes touching
-      const lowFeet = rel > 0.85;                       // white shoes etc.
-      // in the hair/head zone, white gaps between strands still look "solid" to the AI (0.7-0.9),
-      // while real white parts (eye shine, teeth) score above 0.93
-      const limit = rel < 0.4 ? 0.92 : 0.9;
-      if (!eyeLike && !lowFeet && s.ai / s.n < limit * 255) drop.add(+l);
+      const lowFeet = rel > 0.85;                                   // white shoes etc.
+      // a big white area is probably clothing: only remove it if the AI is clearly sure it's background
+      const big = s.n > (F.sizes[s.fig] || 1) * 0.02;
+      // small gaps in the hair still look "solid" to the AI (0.7-0.9); real white details score above 0.93
+      const limit = big ? 0.5 : rel < 0.4 ? 0.92 : 0.9;
+      if (!eyeLike && !lowFeet && s.ai / s.n < limit * 255) { drop.add(+l); dropped[s.fig] += s.n; }
     }
-    for (let p = 0; p < W * H; p++) if (drop.has(L.lab[p])) isBg[p] = 1;
+    for (let p = 0; p < W * H; p++) if (drop.has(L.lab[p])) full[p] = 1;
   }
-  // one cut-out per big figure; small detached bits join the figure whose box they sit in
-  const out = [];
-  F.sizes.forEach((s, f) => {
-    if (!keepFig[f]) return;
+
+  // one cut-out per big figure, in two versions; small detached bits join the figure whose box they sit in
+  const render = (f, isBg) => {
     const b = bb[f], pad = Math.round((b[3] - b[1]) * 0.03);
     const x0 = Math.max(0, b[0] - pad), y0 = Math.max(0, b[1] - pad), x1 = Math.min(W - 1, b[2] + pad), y1 = Math.min(H - 1, b[3] + pad);
     const w = x1 - x0 + 1, h = y1 - y0 + 1, oc = document.createElement('canvas'); oc.width = w; oc.height = h;
@@ -295,17 +315,23 @@ async function cutOut(url, removeHoles) {
       if (xx < minX) minX = xx; if (yy < minY) minY = yy; if (xx > maxX) maxX = xx; if (yy > maxY) maxY = yy;
     }
     o.putImageData(od, 0, 0);
-    const cc = document.createElement('canvas'); cc.width = maxX - minX + 1; cc.height = maxY - minY + 1;
+    const cc = document.createElement('canvas'); cc.width = Math.max(1, maxX - minX + 1); cc.height = Math.max(1, maxY - minY + 1);
     cc.getContext('2d').drawImage(oc, -minX, -minY);
-    out.push({ c: cc, cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2, h: b[3] - b[1] });
+    return cc;
+  };
+  const out = [];
+  F.sizes.forEach((s, f) => {
+    if (!keepFig[f]) return;
+    const b = bb[f], differs = dropped[f] > 0;
+    const plain = render(f, outer), fullC = differs ? render(f, full) : plain;
+    out.push({ full: fullC, plain, differs, cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2, h: b[3] - b[1] });
   });
-  // reading order: rows top to bottom, then right-to-left? keep left-to-right like the sheet
   // reading order of a sheet: group into rows by vertical centre, then left to right
   const medH = out.map(o => o.h).sort((a, b) => a - b)[out.length >> 1] || 1;
   out.sort((a, b) => a.cy - b.cy);
   let row = 0, last = -1e9; for (const o of out) { if (o.cy - last > medH * 0.5) { row++; } o.row = row; last = o.cy; }
   out.sort((a, b) => (a.row - b.row) || (a.cx - b.cx));
-  return out.map(o => o.c);
+  return out;
 }
 
 // ---------- build the character ----------
@@ -327,7 +353,7 @@ function anchorX(canvas, lo, hi) {
   return b >= a ? (a + b) / 2 : W / 2;
 }
 function build() {
-  const A = { ...assigned }, src = n => A[n];
+  const A = {}; for (const k in assigned) A[k] = assigned[k].canvas;
   const pick = (...names) => { for (const n of names) if (A[n]) return { c: A[n], mirror: false }; return null; };
   const poses = {};
   const put = (name, entry, kind) => { if (entry) poses[name] = { ...entry, kind }; };
@@ -365,17 +391,44 @@ function build() {
     drag: ['واااي! 😱', 'نزّلني 😅', 'على فين؟ 🙈'], music: ['يلا نرقص! 🎶', 'موسيقى! 💃', 'الله الله 🎵'],
     sit: ['هرتاح شوية 😌', 'تعبت 😅'], sleep: 'هنام شوية... 😴', wake: ['صحيت! 😳', 'صباح الخير ☀️'],
     welcome: hello[0] || 'أهلاً! 👋', dance: 'يلا نرقص! 🎶', jump: 'هوب! 🦘' };
-  return { name: $('#cname').value.trim() || 'شخصيتي', meta, data, cfg };
+  if (editing) {
+    const base = editing.char, bc = base.cfg || {};
+    // keep what the maker has no slot for (e.g. the chef's running frames) and the character's own phrases
+    for (const n in base.meta) if (!meta[n]) { meta[n] = base.meta[n]; data[n] = base.data[n]; }
+    if (base.data.dance_b && assigned.dance_a && assigned.dance_a.fromBase) { meta.dance_b = base.meta.dance_b; data.dance_b = base.data.dance_b; }
+    if (bc.runR && bc.runL) { cfg.runR = bc.runR; cfg.runL = bc.runL; }
+    for (const k of ['drag', 'music', 'sit', 'sleep', 'wake', 'dance', 'jump']) if (bc[k]) cfg[k] = bc[k];
+    if (bc.welcome && (bc.hello || []).join('\n') === hello.join('\n')) cfg.welcome = bc.welcome;
+  }
+  return { name: $('#cname').value.trim() || 'شخصيتي', meta, data, cfg, slots: Object.keys(assigned) };
 }
 $('#save').onclick = async () => {
   $('#save').disabled = true; $('#status').textContent = '⏳ بجهّز الشخصية...';
   await new Promise(r => setTimeout(r, 30));
   try {
-    const c = build(); const r = await window.maker.save(c);
+    const c = build(); const r = await window.maker.save(c, editing ? editing.editId : null);
     $('#status').textContent = r && r.ok ? '✅ اتحفظت! بص على سطح المكتب 🎉' : '😕 حصلت مشكلة في الحفظ';
   } catch (e) { console.error(e); $('#status').textContent = '😕 حصلت مشكلة: ' + e.message; }
   if (!document.hidden) $('#save').disabled = false;
 };
-refresh();
+// ---------- editing an existing character ----------
+(async () => {
+  const ed = window.maker.getEditing ? await window.maker.getEditing() : null;
+  if (!ed || !ed.char) { refresh(); return; }
+  editing = ed; const c = ed.char;
+  document.title = 'عدّل الشخصية – ' + (c.name || '');
+  $('h1').textContent = (ed.builtin ? '✏️ عدّل نسخة من: ' : '✏️ عدّل: ') + (c.name || '');
+  $('#cname').value = ed.builtin ? (c.name || '') + ' 2' : (c.name || '');
+  if (c.cfg && Array.isArray(c.cfg.hello)) $('#phrases').value = c.cfg.hello.join('\n');
+  $('#save').textContent = ed.builtin ? '💾 احفظ كشخصية جديدة' : '💾 احفظ التعديلات';
+  $('#prompts').style.display = 'none';
+  const ids = SLOTS.map(s => s.id).filter(id => c.data[id] && (!c.slots || c.slots.includes(id)));
+  for (const id of ids) {
+    const im = await loadImg(c.data[id]);
+    const cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height; cv.getContext('2d').drawImage(im, 0, 0);
+    assign(id, { canvas: cv, full: cv, plain: null, differs: false, holes: true, fromBase: true, url: c.data[id] });
+  }
+  refresh();
+})();
 </script>
 </body></html>

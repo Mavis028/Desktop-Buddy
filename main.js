@@ -9,6 +9,8 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 const SIZES = { small: 0.45, medium: 0.6, large: 0.75 };
 const BUILTIN = ['girl', 'chef'];
+// personal characters: nobody can edit them or share copies of them from the app
+const LOCKED = ['girl'];
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 const charsDir = () => { const d = path.join(app.getPath('userData'), 'characters'); fs.mkdirSync(d, { recursive: true }); return d; };
 function loadSettings() { try { return JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch { return {}; } }
@@ -18,7 +20,7 @@ const saved = loadSettings();
 let sizeName = SIZES[saved.size3] ? saved.size3 : 'small';     // small is the default size
 let follow = saved.follow !== false, forceDance = false;
 let current = saved.character || 'girl';
-let win, tray, maker, ignoring = true;
+let win, tray, maker, makerEdit = null, ignoring = true;
 
 // ---------------- characters ----------------
 function charPath(id) { return BUILTIN.includes(id) ? path.join(__dirname, 'assets', 'chars', id + '.json') : path.join(charsDir(), id + '.json'); }
@@ -48,6 +50,7 @@ function saveCustom(c) {
 const safeName = s => String(s || 'character').replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 40) || 'character';
 
 async function shareCurrent() {
+  if (LOCKED.includes(current)) return;
   const c = readChar(current); if (!c) return;
   const dir = app.getPath('desktop'); fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, safeName(c.name) + '.buddy');
@@ -81,8 +84,10 @@ async function deleteCurrent() {
   try { fs.unlinkSync(charPath(current)); } catch {}
   selectChar('girl');
 }
-function openMaker() {
-  if (maker && !maker.isDestroyed()) { maker.focus(); return; }
+function openMaker(editId = null) {
+  if (editId && LOCKED.includes(editId)) return;
+  if (maker && !maker.isDestroyed()) { if (makerEdit === editId) { maker.focus(); return; } maker.destroy(); }
+  makerEdit = editId;
   maker = new BrowserWindow({ width: 1080, height: 800, minWidth: 900, minHeight: 600, title: 'اعمل شخصيتك – Desktop Buddy', autoHideMenuBar: true,
     icon: path.join(__dirname, 'assets', 'icon.png'), backgroundColor: '#14161c',
     webPreferences: { preload: path.join(__dirname, 'maker-preload.js') } });
@@ -112,9 +117,20 @@ ipcMain.handle('bg-mask', async (_e, input) => {
   } catch (e) { console.error(e); return null; }
 });
 
-ipcMain.handle('maker-save', (_e, c) => {
+ipcMain.handle('maker-get', () => {
+  if (!makerEdit) return null;
+  const c = readChar(makerEdit);
+  return c ? { char: c, editId: makerEdit, builtin: BUILTIN.includes(makerEdit) } : null;
+});
+ipcMain.handle('maker-save', (_e, c, editId) => {
   if (!validChar(c)) return { ok: false };
-  const id = saveCustom(c); selectChar(id);
+  let id;
+  if (editId && !BUILTIN.includes(editId) && fs.existsSync(charPath(editId))) {
+    // editing one of your own characters: overwrite it in place
+    c.id = editId; delete c.builtin;
+    fs.writeFileSync(charPath(editId), JSON.stringify(c)); id = editId;
+  } else id = saveCustom(c);            // new character, or a copy of a built-in one
+  selectChar(id);
   setTimeout(() => { if (maker && !maker.isDestroyed()) maker.close(); }, 1500);
   return { ok: true };
 });
@@ -156,8 +172,9 @@ function buildMenu() {
     { label: 'الشخصية  (Character)', submenu: [
       ...chars.map(c => ({ label: c.name, type: 'radio', checked: c.id === current, click: () => selectChar(c.id) })),
       { type: 'separator' },
-      { label: '➕ اعمل شخصية جديدة  (Make a character)', click: openMaker },
-      { label: '📤 شارك الشخصية دي  (Share)', click: shareCurrent },
+      { label: '➕ اعمل شخصية جديدة  (Make a character)', click: () => openMaker() },
+      { label: LOCKED.includes(current) ? '🔒 عدّل الشخصية دي  (Edit)' : '✏️ عدّل الشخصية دي  (Edit)', enabled: !LOCKED.includes(current), click: () => openMaker(current) },
+      { label: LOCKED.includes(current) ? '🔒 شارك الشخصية دي  (Share)' : '📤 شارك الشخصية دي  (Share)', enabled: !LOCKED.includes(current), click: shareCurrent },
       { label: '📥 استورد شخصية  (Import)', click: importChar },
       { label: '🗑️ امسح الشخصية دي  (Delete)', enabled: !BUILTIN.includes(current), click: deleteCurrent },
     ] },
@@ -182,7 +199,7 @@ app.whenReady().then(() => {
     desktopCapturer.getSources({ types: ['screen'] }).then(s => cb({ video: s[0], audio: 'loopback' })).catch(() => cb({}));
   });
   createWindow();
-  if (process.env.BUDDY_TEST_MAKER) openMaker();
+  if (process.env.BUDDY_TEST_MAKER) openMaker(process.env.BUDDY_TEST_EDIT || null);
   if (process.env.BUDDY_TEST_SHARE) setTimeout(shareCurrent, 1500);
   if (process.env.BUDDY_TEST_IMPORT) setTimeout(() => importChar(process.env.BUDDY_TEST_IMPORT).then(() => console.log('IMPORTED ' + current)), 1500);
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray.png')));

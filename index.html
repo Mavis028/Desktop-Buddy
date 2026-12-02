@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8">
-<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;user-select:none}canvas{display:block;width:100%;height:100%}</style>
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;user-select:none}canvas{position:absolute;left:0;top:0;display:block;will-change:transform}</style>
 </head><body><canvas id="c"></canvas>
 <script>
 // Everything happens here: physics, animation, mouse and music. The window covers the
@@ -33,7 +33,9 @@ function loadCharacter(c) {
 window.pet.on('character', c => loadCharacter(c));
 const sprite = n => (META[n] ? n : 'stand');     // any missing pose falls back to standing
 
-function resize() { const d = devicePixelRatio || 1; cv.width = Math.round(innerWidth * d); cv.height = Math.round(innerHeight * d); ctx.setTransform(d, 0, 0, d, 0, 0); }
+// the canvas is only the area around the character; it follows her and the GPU moves it
+let viewSize = 0;
+function resize() { viewSize = 0; }
 addEventListener('resize', resize); resize();
 
 // ---------- character state ----------
@@ -239,7 +241,6 @@ function drawSprite(name, x, y, sx, sy, rot, pivot) {
 function frame(now) {
   const dt = Math.min((now - (lastT || now)) / 1000, 0.05); lastT = now; t += dt;
   listen(dt); physics(dt);
-  ctx.clearRect(0, 0, innerWidth, innerHeight);
   const D = BASE_D * scale, m = P.mode, standH = META.stand.h * D;
   nextBlink -= dt; if (nextBlink < 0) { blinkT = 0.14; nextBlink = 2 + Math.random() * 3.5; }
   blinkT -= dt; waveT -= dt;
@@ -257,7 +258,7 @@ function frame(now) {
       const stepLen = (fr.length >= 4 ? 22 : 26) * (running ? 1.3 : 1);
       const ph = walkDist / (stepLen * scale / 0.75), idx = Math.floor(ph) % fr.length, frac = ph - Math.floor(ph);
       name = fr[idx]; blendTo = fr.length > 1 ? fr[(idx + 1) % fr.length] : null;
-      blendK = Math.max(0, (frac - 0.65) / 0.35); blendK = blendK * blendK * (3 - 2 * blendK);
+      blendK = Math.max(0, (frac - 0.8) / 0.2); blendK = blendK * blendK * (3 - 2 * blendK);
       const stepFrac = (ph % 2) / 2;
       oy = (-Math.sin(stepFrac * Math.PI * 2 - Math.PI / 2) * 2.5 - 2.5) * scale / 0.75;
       rot = P.facing * 0.02;
@@ -280,6 +281,15 @@ function frame(now) {
     }
     if (Math.abs(squash) > 0.002) { const q = squash; sy *= 1 - q * 0.25; sx *= 1 + q * 0.2; squash *= Math.pow(0.0008, dt); }
   }
+
+  // move the small canvas to where the character is (whole pixels), then draw in screen coordinates
+  const VS = Math.ceil(Math.max(420, standH * 2.6)), dpr = devicePixelRatio || 1;
+  if (VS !== viewSize) { viewSize = VS; cv.width = Math.round(VS * dpr); cv.height = Math.round(VS * dpr); cv.style.width = cv.style.height = VS + 'px'; }
+  const vcy = pivot === 'feet' ? py - standH * 0.35 : py + standH * 0.15;
+  const vx = Math.round(px - VS / 2), vy = Math.round(vcy - VS / 2);
+  cv.style.transform = `translate3d(${vx}px, ${vy}px, 0)`;
+  ctx.setTransform(dpr, 0, 0, dpr, -vx * dpr, -vy * dpr);
+  ctx.clearRect(vx, vy, VS, VS);
 
   // shadow on the ground (shrinks when she is up in the air)
   if (m !== 'drag') {
