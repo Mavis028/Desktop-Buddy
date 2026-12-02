@@ -1,0 +1,18 @@
+{
+  "name": "desktop-buddy",
+  "productName": "Desktop Buddy",
+  "version": "1.0.0",
+  "description": "A little character that lives on your Windows desktop: walks after the mouse, jumps, dances to music, and you can make your own characters.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-packager . \"Desktop Buddy\" --platform=win32 --arch=x64 --out=dist --overwrite --asar.unpack=\"*.{node,dll}\" --ignore=\"^/(dist|tools)($|/)\" --icon=assets/icon.ico"
+  },
+  "dependencies": {
+    "onnxruntime-node": "1.20.1"
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "@electron/packager": "^20.3.1"
+  }
+}

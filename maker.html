@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>اعمل شخصيتك</title>
+<style>
+  :root{--bg:#14161c;--card:#1d2029;--line:#2c3040;--txt:#e9ebf2;--mute:#9aa0b4;--acc:#ff7a59;--ok:#46c37b}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--txt);font:14px "Segoe UI",Tahoma,sans-serif}
+  header{padding:18px 24px;border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  h1{font-size:20px;margin:0 0 0 auto} input[type=text]{background:var(--card);border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:8px 12px;font:inherit;width:220px}
+  button{background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}
+  button:hover{border-color:#4a5068} button.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+  button:disabled{opacity:.5;cursor:default}
+  main{padding:18px 24px 120px}
+  .step{color:var(--mute);margin:18px 0 8px;font-weight:600}
+  .step b{color:var(--txt)}
+  #tray{display:flex;gap:10px;overflow-x:auto;padding:10px;background:var(--card);border:1px dashed var(--line);border-radius:12px;min-height:130px;align-items:center}
+  #tray .empty{color:var(--mute);margin:auto;text-align:center;line-height:1.8}
+  .fig{flex:0 0 auto;width:90px;height:110px;border-radius:8px;border:2px solid transparent;cursor:grab;display:flex;align-items:flex-end;justify-content:center;
+       background:repeating-conic-gradient(#2a2e3b 0 25%,#232633 0 50%) 0 0/16px 16px}
+  .fig.sel{border-color:var(--acc)} .fig img{max-width:86px;max-height:106px}
+  #slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+  .slot{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center;position:relative}
+  .slot.drop{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc) inset}
+  .slot .name{font-weight:600;font-size:13px} .slot .hint{color:var(--mute);font-size:11px;min-height:28px}
+  .slot .pic{height:150px;margin:6px 0;border-radius:8px;display:flex;align-items:flex-end;justify-content:center;cursor:pointer;
+       background:repeating-conic-gradient(#2a2e3b 0 25%,#232633 0 50%) 0 0/16px 16px}
+  .slot .pic img{max-width:100%;max-height:146px} .slot .pic .plus{margin:auto;color:var(--mute);font-size:28px}
+  .req{position:absolute;top:8px;left:8px;background:var(--acc);color:#fff;font-size:10px;border-radius:6px;padding:1px 6px}
+  .slot .x{position:absolute;top:6px;right:8px;color:var(--mute);cursor:pointer;display:none} .slot.has .x{display:block}
+  textarea{width:100%;min-height:90px;background:var(--card);border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:10px;font:inherit}
+  footer{position:fixed;bottom:0;left:0;right:0;background:#101217ee;border-top:1px solid var(--line);padding:14px 24px;display:flex;gap:12px;align-items:center}
+  #status{color:var(--mute);flex:1}
+  #prompts{display:none;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:10px}
+  #prompts pre{white-space:pre-wrap;direction:ltr;text-align:left;background:#0f1116;border-radius:8px;padding:10px;margin:6px 0;font:12px Consolas,monospace}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  label.chk{color:var(--mute);font-size:12px;display:flex;gap:6px;align-items:center}
+</style></head>
+<body>
+<header>
+  <h1>🎨 اعمل شخصيتك</h1>
+  <input id="cname" type="text" placeholder="اسم الشخصية" value="">
+  <button id="showPrompts">📋 البرومبتات</button>
+</header>
+<main>
+  <div id="prompts">
+    <div>اعمل الصور في Gemini أو ChatGPT. ارفع صورة الشخصية الأساسية كـ reference، وحط الوضع مكان <b>[POSE]</b>. الأحسن تطلب كل وضع في صورة لوحده، على <b>خلفية بيضا</b>.</div>
+    <pre id="basePrompt">Same character as the reference image, same face, same outfit, same art style and colors. Full body, centered, whole character visible from head to feet, plain solid pure white background, no shadow, no other objects, no text. Pose: [POSE]</pre>
+    <button data-copy="basePrompt">انسخ البرومبت الأساسي</button>
+    <div id="poseList" style="margin-top:10px"></div>
+  </div>
+
+  <div class="step">١. <b>حمّل الصور</b>، وممكن صورة فيها كذا وضع (البرنامج هيقسّمها)</div>
+  <div class="row">
+    <button class="primary" id="pick">📂 اختار صور</button>
+    <label class="chk"><input type="checkbox" id="holes" checked> شيل الأبيض اللي بين الشعر والإيدين</label>
+    <input type="file" id="file" accept="image/*" multiple hidden>
+  </div>
+  <div id="tray" style="margin-top:10px"><div class="empty">اسحب الصور هنا أو دوس "اختار صور"<br>هتظهر هنا من غير خلفية</div></div>
+
+  <div class="step">٢. <b>حط كل صورة في الخانة بتاعتها:</b> اسحبها، أو دوس على الصورة وبعدين على الخانة</div>
+  <div id="slots"></div>
+
+  <div class="step">٣. <b>الكلام اللي بيقوله</b> لما تدوس عليه (كل جملة في سطر)</div>
+  <textarea id="phrases">أهلاً! 👋
+إزيك؟ 😊
+هيهي 😄
+شغّل موسيقى ونرقص 💃
+أنا هنا 😊</textarea>
+</main>
+<footer>
+  <span id="status">محتاج على الأقل صورة "واقف".</span>
+  <button class="primary" id="save" disabled>💾 احفظ واستخدم الشخصية</button>
+</footer>
+
+<script>
+const SLOTS = [
+  { id: 'stand',   name: 'واقف',            hint: 'الوضع الأساسي', req: true, pose: 'standing still, relaxed, facing the viewer' },
+  { id: 'blink',   name: 'بيرمش',           hint: 'نفس الوقفة بعينين مقفولين', pose: 'standing exactly like the reference, eyes closed' },
+  { id: 'walk_r1', name: 'ماشي يمين ١',     hint: 'خطوة، رجل قدّام', pose: 'walking to the RIGHT, side view, one leg forward' },
+  { id: 'walk_r3', name: 'ماشي يمين ٢',     hint: 'نص الخطوة: رجلين جنب بعض', pose: 'walking to the RIGHT, side view, legs together under the body, one foot lifted behind' },
+  { id: 'walk_r2', name: 'ماشي يمين ٣',     hint: 'الرجل التانية قدّام', pose: 'walking to the RIGHT, side view, the OTHER leg forward' },
+  { id: 'walk_l1', name: 'ماشي شمال ١',     hint: 'اختياري: هتتعكس صور اليمين', pose: 'walking to the LEFT, side view, one leg forward' },
+  { id: 'walk_l3', name: 'ماشي شمال ٢',     hint: 'اختياري', pose: 'walking to the LEFT, side view, legs together, one foot lifted behind' },
+  { id: 'walk_l2', name: 'ماشي شمال ٣',     hint: 'اختياري', pose: 'walking to the LEFT, side view, the OTHER leg forward' },
+  { id: 'wave',    name: 'بيسلّم',          hint: 'لما تدوس عليه', pose: 'waving hello with one hand, cheerful' },
+  { id: 'jump',    name: 'بينط',            hint: 'في الهوا', pose: 'jumping happily in the air, arms up' },
+  { id: 'lifted',  name: 'متشال',           hint: 'لما تسحبه بالماوس', pose: 'being lifted up, surprised face, legs dangling, arms out' },
+  { id: 'dance_a', name: 'بيرقص ١',         hint: 'إيد لفوق', pose: 'dancing, one arm raised, happy' },
+  { id: 'dance_c', name: 'بيرقص ٢',         hint: 'الإيد التانية', pose: 'dancing, the OTHER arm raised, happy' },
+  { id: 'sit',     name: 'قاعد / مرتاح',    hint: 'لما تسيب الماوس', pose: 'sitting on the floor, relaxed' },
+  { id: 'sleep',   name: 'نايم',            hint: 'بعد شوية كمان', pose: 'sleeping while sitting, eyes closed' },
+];
+const TARGET_H = { stand: 420, blink: 420, wave: 420, walk: 418, jump: 430, lifted: 440, dance_a: 450, dance_c: 450, sit: 330, sleep: 330 };
+const $ = s => document.querySelector(s);
+const assigned = {};          // slot id -> canvas (cut-out figure)
+const figures = [];           // { canvas, url }
+let selectedFig = null, busy = 0;
+
+// ---------- prompts panel ----------
+$('#showPrompts').onclick = () => { const p = $('#prompts'); p.style.display = p.style.display === 'block' ? 'none' : 'block'; };
+$('#poseList').innerHTML = SLOTS.map(s => `<div class="row" style="margin:4px 0"><button data-pose="${s.pose}">نسخ</button><span>${s.name}: <span style="direction:ltr;unicode-bidi:embed;color:#9aa0b4">${s.pose}</span></span></div>`).join('');
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const txt = b.dataset.copy ? $('#' + b.dataset.copy).textContent : b.dataset.pose;
+  if (txt) { navigator.clipboard.writeText(txt); const o = b.textContent; b.textContent = '✓ اتنسخ'; setTimeout(() => b.textContent = o, 1200); }
+});
+
+// ---------- slots ----------
+$('#slots').innerHTML = SLOTS.map(s => `
+  <div class="slot" data-id="${s.id}">${s.req ? '<span class="req">مطلوب</span>' : ''}<span class="x" title="شيل">✕</span>
+    <div class="name">${s.name}</div><div class="hint">${s.hint}</div>
+    <div class="pic"><span class="plus">+</span></div></div>`).join('');
+document.querySelectorAll('.slot').forEach(el => {
+  const id = el.dataset.id;
+  el.querySelector('.pic').onclick = () => {
+    if (selectedFig !== null) { assign(id, figures[selectedFig].canvas); selectFig(null); }
+    else { pendingSlot = id; $('#file').click(); }
+  };
+  el.querySelector('.x').onclick = () => { delete assigned[id]; renderSlot(id); refresh(); };
+  el.addEventListener('dragover', e => { e.preventDefault(); el.classList.add('drop'); });
+  el.addEventListener('dragleave', () => el.classList.remove('drop'));
+  el.addEventListener('drop', async e => {
+    e.preventDefault(); el.classList.remove('drop');
+    const fi = e.dataTransfer.getData('fig');
+    if (fi !== '') { assign(id, figures[+fi].canvas); return; }
+    if (e.dataTransfer.files.length) { pendingSlot = id; await addFiles(e.dataTransfer.files); }
+  });
+});
+function assign(id, canvas) { assigned[id] = canvas; renderSlot(id); refresh(); }
+function renderSlot(id) {
+  const el = document.querySelector(`.slot[data-id="${id}"]`), pic = el.querySelector('.pic');
+  if (assigned[id]) { pic.innerHTML = `<img src="${assigned[id].toDataURL()}">`; el.classList.add('has'); }
+  else { pic.innerHTML = '<span class="plus">+</span>'; el.classList.remove('has'); }
+}
+function refresh() {
+  const n = Object.keys(assigned).length;
+  $('#save').disabled = !assigned.stand || busy > 0;
+  $('#status').textContent = busy > 0 ? '⏳ بشيل الخلفية...' : !assigned.stand ? 'محتاج على الأقل صورة "واقف".' :
+    `${n} من ${SLOTS.length} خانة جاهزة. الخانات الفاضية هتاخد أقرب صورة ليها.`;
+}
+
+// ---------- tray of cut-out figures ----------
+let pendingSlot = null;
+$('#pick').onclick = () => { pendingSlot = null; $('#file').click(); };
+$('#file').onchange = async e => { await addFiles(e.target.files); e.target.value = ''; };
+const tray = $('#tray');
+tray.addEventListener('dragover', e => e.preventDefault());
+tray.addEventListener('drop', async e => { e.preventDefault(); if (e.dataTransfer.files.length) { pendingSlot = null; await addFiles(e.dataTransfer.files); } });
+function selectFig(i) { selectedFig = i; document.querySelectorAll('.fig').forEach((f, k) => f.classList.toggle('sel', k === i)); }
+function addFigureToTray(canvas) {
+  const i = figures.length, url = canvas.toDataURL(); figures.push({ canvas, url });
+  if (tray.querySelector('.empty')) tray.innerHTML = '';
+  const d = document.createElement('div'); d.className = 'fig'; d.draggable = true; d.innerHTML = `<img src="${url}">`;
+  d.onclick = () => selectFig(selectedFig === i ? null : i);
+  d.addEventListener('dragstart', e => e.dataTransfer.setData('fig', String(i)));
+  tray.appendChild(d);
+  return i;
+}
+async function addFiles(files) {
+  for (const f of files) {
+    if (!f.type.startsWith('image/')) continue;
+    busy++; refresh();
+    try {
+      const url = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
+      const figs = await cutOut(url, $('#holes').checked);
+      const idx = figs.map(addFigureToTray);
+      if (pendingSlot && idx.length === 1) assign(pendingSlot, figures[idx[0]].canvas);
+      else if (pendingSlot && idx.length > 1) selectFig(idx[0]);
+    } catch (err) { console.error(err); alert('مقدرتش أقرا الصورة دي 😕'); }
+    busy--; refresh();
+  }
+  pendingSlot = null;
+}
+
+// ---------- background removal ----------
+const loadImg = url => new Promise((r, j) => { const im = new Image(); im.onload = () => r(im); im.onerror = j; im.src = url; });
+async function aiMask(img, W, H) {
+  // u2netp expects 320x320, RGB scaled to 0..1 by the max value, then ImageNet mean/std
+  const c = document.createElement('canvas'); c.width = c.height = 320;
+  const x = c.getContext('2d'); x.drawImage(img, 0, 0, 320, 320);
+  const d = x.getImageData(0, 0, 320, 320).data; let mx = 1;
+  for (let i = 0; i < d.length; i += 4) mx = Math.max(mx, d[i], d[i + 1], d[i + 2]);
+  const mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225], t = new Float32Array(3 * 320 * 320);
+  for (let p = 0; p < 320 * 320; p++) for (let ch = 0; ch < 3; ch++) t[ch * 102400 + p] = (d[p * 4 + ch] / mx - mean[ch]) / std[ch];
+  const out = await window.maker.mask(Array.from(t));
+  if (!out) return null;
+  // scale the 320x320 mask up to the image size
+  const mc = document.createElement('canvas'); mc.width = mc.height = 320; const mctx = mc.getContext('2d');
+  const md = mctx.createImageData(320, 320); for (let p = 0; p < 102400; p++) { const v = Math.round(out[p] * 255); md.data[p * 4] = md.data[p * 4 + 1] = md.data[p * 4 + 2] = v; md.data[p * 4 + 3] = 255; }
+  mctx.putImageData(md, 0, 0);
+  const big = document.createElement('canvas'); big.width = W; big.height = H; const b = big.getContext('2d');
+  b.imageSmoothingEnabled = true; b.drawImage(mc, 0, 0, W, H);
+  const bd = b.getImageData(0, 0, W, H).data, m = new Uint8Array(W * H); for (let p = 0; p < W * H; p++) m[p] = bd[p * 4];
+  return m;
+}
+function label(mask, W, H, conn8) {      // connected components of mask==1
+  const lab = new Int32Array(W * H), sizes = [0], q = new Int32Array(W * H); let n = 0;
+  for (let s = 0; s < W * H; s++) {
+    if (!mask[s] || lab[s]) continue;
+    n++; let h = 0, t = 0; q[t++] = s; lab[s] = n; let cnt = 0;
+    while (h < t) {
+      const p = q[h++]; cnt++; const x = p % W, y = (p / W) | 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue; if (!conn8 && dx && dy) continue;
+        const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const np = ny * W + nx; if (mask[np] && !lab[np]) { lab[np] = n; q[t++] = np; }
+      }
+    }
+    sizes.push(cnt);
+  }
+  return { lab, sizes, n };
+}
+async function cutOut(url, removeHoles) {
+  const img = await loadImg(url);
+  const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const W = Math.round(img.width * k), H = Math.round(img.height * k);
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+  x.drawImage(img, 0, 0, W, H); const id = x.getImageData(0, 0, W, H), d = id.data;
+  // background colour = median of the border
+  const border = []; for (let i = 0; i < W; i += 3) border.push(i, (H - 1) * W + i); for (let j = 0; j < H; j += 3) border.push(j * W, j * W + W - 1);
+  const med = ch => { const v = border.map(p => d[p * 4 + ch]).sort((a, b) => a - b); return v[v.length >> 1]; };
+  const bg = [med(0), med(1), med(2)];
+  const like = new Uint8Array(W * H);
+  for (let p = 0; p < W * H; p++) { const dr = d[p*4] - bg[0], dg = d[p*4+1] - bg[1], db = d[p*4+2] - bg[2]; like[p] = (dr*dr + dg*dg + db*db) < 26 * 26 ? 1 : 0; }
+  const L = label(like, W, H, false);
+  const touches = new Uint8Array(L.n + 1);
+  for (let i = 0; i < W; i++) { touches[L.lab[i]] = 1; touches[L.lab[(H - 1) * W + i]] = 1; }
+  for (let j = 0; j < H; j++) { touches[L.lab[j * W]] = 1; touches[L.lab[j * W + W - 1]] = 1; }
+  const isBg = new Uint8Array(W * H);
+  for (let p = 0; p < W * H; p++) if (L.lab[p] && touches[L.lab[p]]) isBg[p] = 1;
+  // figures = everything that is not outside background
+  const fg = new Uint8Array(W * H); for (let p = 0; p < W * H; p++) fg[p] = isBg[p] ? 0 : 1;
+  const F = label(fg, W, H, true);
+  const biggest = Math.max(...F.sizes.slice(1));
+  const keepFig = F.sizes.map((s, i) => i > 0 && s > biggest * 0.15);
+  // figure bounding boxes
+  const bb = F.sizes.map(() => [1e9, 1e9, -1, -1]);
+  for (let p = 0; p < W * H; p++) { const f = F.lab[p]; if (!f) continue; const xx = p % W, yy = (p / W) | 0, b = bb[f];
+    if (xx < b[0]) b[0] = xx; if (yy < b[1]) b[1] = yy; if (xx > b[2]) b[2] = xx; if (yy > b[3]) b[3] = yy; }
+  // pockets of background colour inside a figure (between hair strands, arm and body...)
+  if (removeHoles) {
+    const ai = await aiMask(img, W, H);
+    const st = {};    // pocket label -> stats
+    for (let p = 0; p < W * H; p++) { const l = L.lab[p]; if (!l || touches[l]) continue;
+      let s = st[l]; if (!s) s = st[l] = { n: 0, ai: 0, x0: 1e9, y0: 1e9, x1: -1, y1: -1, fig: F.lab[p] };
+      const xx = p % W, yy = (p / W) | 0; s.n++; s.ai += ai ? ai[p] : 255;
+      if (xx < s.x0) s.x0 = xx; if (yy < s.y0) s.y0 = yy; if (xx > s.x1) s.x1 = xx; if (yy > s.y1) s.y1 = yy; }
+    const drop = new Set();
+    for (const l in st) { const s = st[l]; if (s.n < 4 || !ai) continue;
+      const w = s.x1 - s.x0 + 1, h = s.y1 - s.y0 + 1, fill = s.n / (w * h), asp = w / h, b = bb[s.fig];
+      const rel = ((s.y0 + s.y1) / 2 - b[1]) / Math.max(1, b[3] - b[1]), figH = b[3] - b[1];
+      const eyeLike = fill > 0.5 && asp > 0.45 && asp < 3.4 && h < figH * 0.17 && rel > 0.08 && rel < 0.5;   // one eye, or two eyes touching
+      const lowFeet = rel > 0.85;                       // white shoes etc.
+      // in the hair/head zone, white gaps between strands still look "solid" to the AI (0.7-0.9),
+      // while real white parts (eye shine, teeth) score above 0.93
+      const limit = rel < 0.4 ? 0.92 : 0.9;
+      if (!eyeLike && !lowFeet && s.ai / s.n < limit * 255) drop.add(+l);
+    }
+    for (let p = 0; p < W * H; p++) if (drop.has(L.lab[p])) isBg[p] = 1;
+  }
+  // one cut-out per big figure; small detached bits join the figure whose box they sit in
+  const out = [];
+  F.sizes.forEach((s, f) => {
+    if (!keepFig[f]) return;
+    const b = bb[f], pad = Math.round((b[3] - b[1]) * 0.03);
+    const x0 = Math.max(0, b[0] - pad), y0 = Math.max(0, b[1] - pad), x1 = Math.min(W - 1, b[2] + pad), y1 = Math.min(H - 1, b[3] + pad);
+    const w = x1 - x0 + 1, h = y1 - y0 + 1, oc = document.createElement('canvas'); oc.width = w; oc.height = h;
+    const o = oc.getContext('2d'), od = o.createImageData(w, h);
+    let minX = w, minY = h, maxX = 0, maxY = 0;
+    for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) {
+      const p = (yy + y0) * W + xx + x0, lf = F.lab[p];
+      if (isBg[p] || !lf || (lf !== f && keepFig[lf])) continue;
+      const q = (yy * w + xx) * 4; od.data[q] = d[p*4]; od.data[q+1] = d[p*4+1]; od.data[q+2] = d[p*4+2];
+      // clean edge: drop the light rim pixel touching the background, soften the next one
+      const bgAt = (dx, dy) => { const nx = xx + x0 + dx, ny = yy + y0 + dy; return nx < 0 || ny < 0 || nx >= W || ny >= H || isBg[ny * W + nx]; };
+      if (bgAt(1,0) || bgAt(-1,0) || bgAt(0,1) || bgAt(0,-1)) continue;
+      od.data[q+3] = (bgAt(2,0) || bgAt(-2,0) || bgAt(0,2) || bgAt(0,-2) || bgAt(1,1) || bgAt(-1,-1) || bgAt(1,-1) || bgAt(-1,1)) ? 170 : 255;
+      if (xx < minX) minX = xx; if (yy < minY) minY = yy; if (xx > maxX) maxX = xx; if (yy > maxY) maxY = yy;
+    }
+    o.putImageData(od, 0, 0);
+    const cc = document.createElement('canvas'); cc.width = maxX - minX + 1; cc.height = maxY - minY + 1;
+    cc.getContext('2d').drawImage(oc, -minX, -minY);
+    out.push({ c: cc, x: b[0], y: b[1] });
+  });
+  // reading order: rows top to bottom, then right-to-left? keep left-to-right like the sheet
+  const rowH = H / 4;
+  out.sort((a, b) => (Math.floor(a.y / rowH) - Math.floor(b.y / rowH)) || (a.x - b.x));
+  return out.map(o => o.c);
+}
+
+// ---------- build the character ----------
+function scaled(src, targetH, mirror) {
+  let cur = src;
+  // step down in halves for a clean result
+  while (cur.height / 2 > targetH) { const h = document.createElement('canvas'); h.width = Math.round(cur.width / 2); h.height = Math.round(cur.height / 2);
+    const g = h.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(cur, 0, 0, h.width, h.height); cur = h; }
+  const out = document.createElement('canvas'); out.height = targetH; out.width = Math.max(1, Math.round(cur.width * targetH / cur.height));
+  const g = out.getContext('2d'); g.imageSmoothingQuality = 'high';
+  if (mirror) { g.translate(out.width, 0); g.scale(-1, 1); }
+  g.drawImage(cur, 0, 0, out.width, out.height);
+  return out;
+}
+function anchorX(canvas, lo, hi) {
+  const d = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data, W = canvas.width, H = canvas.height;
+  let a = W, b = 0;
+  for (let y = Math.floor(H * lo); y < Math.floor(H * hi); y++) for (let x = 0; x < W; x++) if (d[(y * W + x) * 4 + 3] > 128) { if (x < a) a = x; if (x > b) b = x; }
+  return b >= a ? (a + b) / 2 : W / 2;
+}
+function build() {
+  const A = { ...assigned }, src = n => A[n];
+  const pick = (...names) => { for (const n of names) if (A[n]) return { c: A[n], mirror: false }; return null; };
+  const poses = {};
+  const put = (name, entry, kind) => { if (entry) poses[name] = { ...entry, kind }; };
+  put('stand', pick('stand'), 'stand'); put('blink', pick('blink', 'stand'), 'stand');
+  put('wave', pick('wave', 'stand'), 'stand');
+  put('jump', pick('jump', 'dance_a', 'wave', 'stand'), 'jump');
+  put('lifted', pick('lifted', 'jump', 'dance_a', 'stand'), 'lifted');
+  put('dance_a', pick('dance_a', 'dance_c', 'jump', 'wave', 'stand'), 'dance_a');
+  put('dance_c', pick('dance_c', 'dance_a', 'wave', 'stand'), 'dance_c');
+  put('dance_b', pick('dance_a', 'dance_c', 'wave', 'stand'), 'dance_a');
+  put('sit', pick('sit', 'sleep'), 'sit'); put('sleep', pick('sleep', 'sit'), 'sleep');
+  if (!poses.sit) put('sit', pick('stand'), 'stand'); if (!poses.sleep) put('sleep', pick('sit', 'stand'), poses.sit && A.sit ? 'sit' : 'stand');
+  // walking: right frames, left frames (mirrored from the right if not given)
+  const R = ['walk_r1', 'walk_r3', 'walk_r2'].filter(n => A[n]);
+  const Lf = ['walk_l1', 'walk_l3', 'walk_l2'].filter(n => A[n]);
+  const cycle = names => names.length === 3 ? [names[0], names[1], names[2], names[1]] : names;
+  let walkR, walkL;
+  if (R.length) { R.forEach(n => put(n, { c: A[n], mirror: false }, 'walk')); walkR = cycle(R); }
+  if (Lf.length) { Lf.forEach(n => put(n, { c: A[n], mirror: false }, 'walk')); walkL = cycle(Lf); }
+  if (!walkR && walkL) { walkL.forEach(n => {}); Lf.forEach(n => put(n.replace('_l', '_r'), { c: A[n], mirror: true }, 'walk')); walkR = cycle(Lf.map(n => n.replace('_l', '_r'))); }
+  if (walkR && !walkL) { R.forEach(n => put(n.replace('_r', '_l'), { c: A[n], mirror: true }, 'walk')); walkL = cycle(R.map(n => n.replace('_r', '_l'))); }
+  if (!walkR) { put('walk_r1', { c: A.stand, mirror: false }, 'stand'); put('walk_l1', { c: A.stand, mirror: true }, 'stand'); walkR = ['walk_r1']; walkL = ['walk_l1']; }
+
+  const meta = {}, data = {};
+  for (const [name, p] of Object.entries(poses)) {
+    const th = p.kind === 'walk' ? TARGET_H.walk : (TARGET_H[p.kind] || 420);
+    const cv = scaled(p.c, th, p.mirror);
+    const ax = p.kind === 'walk' ? anchorX(cv, 0.30, 0.45) : anchorX(cv, 0.55, 0.72);
+    meta[name] = { w: cv.width, h: cv.height, ax: Math.round(ax * 10) / 10, ay: cv.height };
+    data[name] = cv.toDataURL('image/png');
+  }
+  const hello = $('#phrases').value.split('\n').map(s => s.trim()).filter(Boolean);
+  const cfg = { walkR, walkL,
+    hello: hello.length ? hello : ['أهلاً! 👋'],
+    drag: ['واااي! 😱', 'نزّلني 😅', 'على فين؟ 🙈'], music: ['يلا نرقص! 🎶', 'موسيقى! 💃', 'الله الله 🎵'],
+    sit: ['هرتاح شوية 😌', 'تعبت 😅'], sleep: 'هنام شوية... 😴', wake: ['صحيت! 😳', 'صباح الخير ☀️'],
+    welcome: hello[0] || 'أهلاً! 👋', dance: 'يلا نرقص! 🎶', jump: 'هوب! 🦘' };
+  return { name: $('#cname').value.trim() || 'شخصيتي', meta, data, cfg };
+}
+$('#save').onclick = async () => {
+  $('#save').disabled = true; $('#status').textContent = '⏳ بجهّز الشخصية...';
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    const c = build(); const r = await window.maker.save(c);
+    $('#status').textContent = r && r.ok ? '✅ اتحفظت! بص على سطح المكتب 🎉' : '😕 حصلت مشكلة في الحفظ';
+  } catch (e) { console.error(e); $('#status').textContent = '😕 حصلت مشكلة: ' + e.message; }
+  if (!document.hidden) $('#save').disabled = false;
+};
+refresh();
+</script>
+</body></html>

@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;user-select:none}canvas{display:block;width:100%;height:100%}</style>
+</head><body><canvas id="c"></canvas>
+<script>
+// Everything happens here: physics, animation, mouse and music. The window covers the
+// whole work area and lets clicks through except over the character.
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const BASE_D = 0.76;                       // sprite pixels -> screen pixels at scale 1
+let scale = 0.45, follow = true;
+
+// ---------- sprites (one picture per pose, for the current character) ----------
+let META = {}, CFG = {}, SPR = {}, ALPHA = {}, ready = false, started = false;
+function loadCharacter(c) {
+  const names = Object.keys(c.meta), spr = {}, alpha = {};
+  let n = 0;
+  for (const name of names) {
+    const im = new Image();
+    im.onload = () => {
+      const oc = document.createElement('canvas'); oc.width = im.width; oc.height = im.height;
+      const o = oc.getContext('2d'); o.drawImage(im, 0, 0);
+      const d = o.getImageData(0, 0, im.width, im.height).data, a = new Uint8Array(im.width * im.height);
+      for (let i = 0; i < a.length; i++) a[i] = d[i * 4 + 3];
+      alpha[name] = { a, w: im.width, h: im.height };
+      if (++n === names.length) {
+        META = c.meta; CFG = c.cfg; SPR = spr; ALPHA = alpha; ready = true;
+        if (!started) start(); else { squash = 0.3; say(CFG.welcome || 'أهلاً! 👋', 2.5); }
+      }
+    };
+    im.src = c.data[name]; spr[name] = im;
+  }
+}
+window.pet.on('character', c => loadCharacter(c));
+const sprite = n => (META[n] ? n : 'stand');     // any missing pose falls back to standing
+
+function resize() { const d = devicePixelRatio || 1; cv.width = Math.round(innerWidth * d); cv.height = Math.round(innerHeight * d); ctx.setTransform(d, 0, 0, d, 0, 0); }
+addEventListener('resize', resize); resize();
+
+// ---------- character state ----------
+const P = { x: innerWidth - 250, y: -40, vx: 0, vy: 0, onGround: false, facing: -1, mode: 'air',
+            rest: 0, nearT: 0, jumpCd: 0, idleT: 3, walkTarget: null };
+const ground = () => innerHeight - 2;
+
+window.pet.on('settings', s => { scale = s.scale; follow = s.follow; });
+let forceDance = false;
+window.pet.on('cmd', c => {
+  if (c.type === 'follow') follow = c.value;
+  if (c.type === 'dance') { forceDance = c.value; if (forceDance) say(CFG.dance || 'يلا نرقص! 🎶', 2); }
+  if (c.type === 'jump') { wakeUp(); jump(1.2); }
+  if (c.type === 'sit') { P.rest = 21; }
+  if (c.type === 'sleep') { P.rest = 51; }
+});
+
+function jump(power = 1) {
+  if (!P.onGround || P.mode === 'drag') return;
+  P.vy = -15 * power * Math.sqrt(scale / 0.75); P.onGround = false; P.mode = 'air'; squash = -0.12;
+}
+function wakeUp() {
+  if (P.mode === 'sleep') { say(pick(CFG.wake), 2); squash = 0.3; }
+  else if (P.mode === 'sit') squash = 0.2;
+  if (P.mode === 'sit' || P.mode === 'sleep') P.mode = 'idle';
+  P.rest = 0;
+}
+
+// ---------- speech bubble + particles ----------
+let bubble = null;
+function say(text, secs = 2.5) { bubble = { text, t: 0, dur: secs }; }
+const parts = [];
+function emit(kind, n, x, y) {
+  for (let i = 0; i < n; i++) parts.push({ kind, x: x + (Math.random() - .5) * 40 * scale, y,
+    vx: kind === 'z' ? 0.4 + Math.random() * .3 : (Math.random() - .5) * 2, vy: kind === 'z' ? -0.6 : -1.5 - Math.random() * 2,
+    life: 0, max: kind === 'z' ? 110 : 60 + Math.random() * 40,
+    ch: kind === 'heart' ? '♥' : kind === 'z' ? 'Z' : ['♪', '♫', '♬', '♩'][Math.floor(Math.random() * 4)],
+    hue: kind === 'heart' ? 340 + Math.random() * 20 : Math.random() * 360, size: kind === 'z' ? 13 + Math.random() * 8 : 14 + Math.random() * 10 });
+}
+
+const pick = a => a[Math.floor(Math.random() * a.length)];
+
+// ---------- what is drawn this frame (also used for clicking on her) ----------
+let drawn = null;   // { name, px, py, sx, sy, rot, pivot }
+function hitTest(x, y) {
+  if (!drawn) return false;
+  const nm = sprite(drawn.name), D = BASE_D * scale, m = META[nm], A = ALPHA[nm];
+  let dx = x - drawn.px, dy = y - drawn.py;
+  const c = Math.cos(-drawn.rot), s = Math.sin(-drawn.rot);
+  let lx = (dx * c - dy * s) / drawn.sx, ly = (dx * s + dy * c) / drawn.sy;
+  const u = Math.floor((lx + m.ax * D) / D * (A.w / m.w));
+  const v = Math.floor((ly + (drawn.pivot === 'feet' ? m.h * D : m.h * D * 0.33)) / D * (A.h / m.h));
+  if (u < 0 || v < 0 || u >= A.w || v >= A.h) return false;
+  return A.a[v * A.w + u] > 30;
+}
+
+// ---------- mouse ----------
+const mouse = { x: -1, y: -1, moved: false };
+let down = null, dragging = false, hovering = false, clickTimer = null, waveT = 0, dragHist = [];
+function setHover(v) { if (v !== hovering) { hovering = v; window.pet.hover(v); } }
+addEventListener('mousemove', e => {
+  if (Math.abs(e.clientX - mouse.x) + Math.abs(e.clientY - mouse.y) > 1) mouse.moved = true;
+  mouse.x = e.clientX; mouse.y = e.clientY;
+  if (!dragging) setHover(hitTest(mouse.x, mouse.y));
+  if (down && !dragging && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) {
+    dragging = true; dragHist = []; wakeUp(); P.mode = 'drag'; P.onGround = false;
+    say(pick(CFG.drag), 1.6);
+  }
+});
+addEventListener('mousedown', e => { if (e.button === 0 && hitTest(e.clientX, e.clientY)) down = { x: e.clientX, y: e.clientY }; startAudio(); });
+addEventListener('mouseup', e => {
+  if (e.button !== 0) return;
+  if (dragging) {
+    dragging = false;
+    // throw her with the speed the mouse had
+    const a = dragHist[0], b = dragHist[dragHist.length - 1];
+    let vx = 0, vy = 0; if (a && b && b.t > a.t) { const f = 16.7 / (b.t - a.t); vx = (b.x - a.x) * f; vy = (b.y - a.y) * f; }
+    const D = BASE_D * scale;
+    P.x = mouse.x; P.y = mouse.y + META[sprite('lifted')].h * D * 0.67;
+    P.vx = Math.max(-40, Math.min(40, vx)); P.vy = Math.max(-40, Math.min(40, vy));
+    P.mode = 'air'; P.onGround = false;
+    setHover(hitTest(mouse.x, mouse.y));
+  } else if (down) {
+    if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; wakeUp(); jump(1.1); say(CFG.jump || 'هوب! 🦘', 1.2); }
+    else clickTimer = setTimeout(() => {
+      clickTimer = null;
+      if (P.mode === 'sleep' || P.mode === 'sit') { wakeUp(); return; }
+      P.rest = 0; waveT = 1.8; say(pick(CFG.hello)); emit('heart', 6, P.x, P.y - META.stand.h * BASE_D * scale * 0.7);
+    }, 260);
+  }
+  down = null;
+});
+addEventListener('contextmenu', e => { e.preventDefault(); if (hitTest(e.clientX, e.clientY)) window.pet.menu(); });
+
+// ---------- music detection (listens to the computer's sound) ----------
+let analyser = null, wave, freq, audioTried = false;
+async function startAudio() {
+  if (analyser || audioTried === 'busy') return; audioTried = 'busy';
+  try {
+    const stream = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: true });
+    stream.getVideoTracks().forEach(t => t.stop());
+    if (!stream.getAudioTracks().length) throw new Error('no audio');
+    const ac = new AudioContext(); const src = ac.createMediaStreamSource(stream);
+    analyser = ac.createAnalyser(); analyser.fftSize = 1024; analyser.smoothingTimeConstant = 0.6; src.connect(analyser);
+    freq = new Uint8Array(analyser.frequencyBinCount); wave = new Float32Array(analyser.fftSize);
+  } catch (err) { console.log('audio unavailable', err); audioTried = false; }
+}
+let musicOn = false, loudFor = 0, quietFor = 0, bassHist = [], lastBeat = 0, fakeBeat = 0;
+let beatPulse = 0, beatCount = 0, danceFrame = 'dance_a';
+function onBeat(strength) {
+  beatPulse = 1; beatCount++;
+  danceFrame = beatCount % 2 ? 'dance_c' : (beatCount % 4 === 0 ? 'dance_b' : 'dance_a');
+  if (P.mode === 'dance' && P.onGround && strength > 0.75 && Math.random() < 0.35) { P.vy = -7 * Math.sqrt(scale / 0.75); P.onGround = false; P.mode = 'air'; }
+  emit('note', strength > .8 ? 2 : 1, P.x + (beatCount % 2 ? 40 : -40) * scale, P.y - META.stand.h * BASE_D * scale * 0.95);
+}
+function listen(dt) {
+  if (analyser) {
+    analyser.getFloatTimeDomainData(wave);
+    let rms = 0; for (const v of wave) rms += v * v; rms = Math.sqrt(rms / wave.length);
+    if (rms > 0.02) { loudFor += dt; quietFor = 0; } else if (rms < 0.012) { quietFor += dt; loudFor = Math.max(0, loudFor - dt); }
+    if (!musicOn && loudFor > 0.8) { musicOn = true; say(pick(CFG.music), 2); }
+    if (musicOn && quietFor > 2.5) { musicOn = false; loudFor = 0; }
+    analyser.getByteFrequencyData(freq);
+    let bass = 0; for (let i = 1; i < 9; i++) bass += freq[i]; bass /= 8 * 255;
+    bassHist.push(bass); if (bassHist.length > 43) bassHist.shift();
+    const avg = bassHist.reduce((a, b) => a + b, 0) / bassHist.length, now = performance.now();
+    if (musicOn && bass > avg * 1.22 && bass > 0.3 && now - lastBeat > 280) { lastBeat = now; onBeat(Math.min(1, (bass - avg) / (avg + .01) * 2)); }
+    if (musicOn && now - lastBeat > 900) { lastBeat = now; onBeat(0.4); }
+  }
+  if (forceDance && !musicOn) { fakeBeat += dt; if (fakeBeat > 0.5) { fakeBeat = 0; onBeat(0.6); } }
+}
+
+// ---------- physics ----------
+function physics(dt) {
+  const k = dt * 60, G = ground(), half = META.stand.w * BASE_D * scale * 0.4;
+  const minX = half, maxX = innerWidth - half;
+  P.jumpCd -= dt;
+  const dancing = musicOn || forceDance;
+
+  if (P.mode === 'drag') {
+    dragHist.push({ x: mouse.x, y: mouse.y, t: performance.now() }); if (dragHist.length > 6) dragHist.shift();
+    P.vx = dragHist.length > 1 ? mouse.x - dragHist[dragHist.length - 2].x : 0;
+    return;
+  }
+  if (!P.onGround) {
+    P.vy += 0.9 * k; P.x += P.vx * k; P.y += P.vy * k; P.vx *= Math.pow(0.995, k);
+    if (P.x < minX) { P.x = minX; P.vx = Math.abs(P.vx) * 0.6; }
+    if (P.x > maxX) { P.x = maxX; P.vx = -Math.abs(P.vx) * 0.6; }
+    if (P.y >= G) {
+      P.y = G; const impact = P.vy; squash = Math.max(squash, Math.min(1, impact / 30));
+      if (impact > 9) P.vy = -impact * 0.35;
+      else { P.vy = 0; P.vx = 0; P.onGround = true; P.mode = 'idle'; }
+    }
+    return;
+  }
+  P.y = G;
+  // resting: no mouse movement for a while -> sit, then sleep
+  if (mouse.moved || dancing) { if (mouse.moved && (P.mode === 'sit' || P.mode === 'sleep')) wakeUp(); P.rest = 0; }
+  else if (P.mode === 'idle' || P.mode === 'sit' || P.mode === 'sleep') P.rest += dt;
+  mouse.moved = false;
+  if (!dancing && P.rest > 20) {
+    const want = P.rest > 50 ? 'sleep' : 'sit';
+    if (P.mode !== want) say(want === 'sleep' ? CFG.sleep : pick(CFG.sit), 2.2);
+    P.mode = want; P.vx = 0; return;
+  }
+  if (dancing) { P.mode = 'dance'; P.vx = 0; return; }
+
+  let target = null;
+  if (follow && mouse.x >= 0) {
+    const dx = mouse.x - P.x;
+    if (Math.abs(dx) > 110 * scale) target = mouse.x;
+    const bodyTop = P.y - META.stand.h * BASE_D * scale;
+    const near = Math.abs(dx) < 70 * scale && mouse.y > bodyTop - 40 && mouse.y < P.y;
+    P.nearT = near ? P.nearT + dt : 0;
+    if (P.nearT > 1.2 && P.jumpCd < 0) { jump(1); P.jumpCd = 2.5; P.nearT = 0; return; }
+  } else {
+    P.idleT -= dt;
+    if (P.idleT < 0) { P.walkTarget = Math.random() < 0.7 ? 100 + Math.random() * (innerWidth - 200) : null; P.idleT = 4 + Math.random() * 6; }
+    target = P.walkTarget;
+  }
+  if (target !== null && Math.abs(target - P.x) > 6) {
+    const dist = Math.abs(target - P.x), speed = (dist > 500 ? 5 : 2.6) * (0.55 + 0.45 * scale / 0.75);
+    const want = Math.sign(target - P.x) * Math.min(speed, dist / 8 + 0.6);
+    P.vx += (want - P.vx) * Math.min(1, 0.15 * k);      // ease into / out of walking
+    P.facing = Math.sign(target - P.x); P.mode = 'walk';
+  } else {
+    P.vx *= Math.pow(0.7, k); if (Math.abs(P.vx) < 0.15) { P.vx = 0; P.mode = 'idle'; if (!follow) P.walkTarget = null; }
+  }
+  P.x = Math.max(minX, Math.min(maxX, P.x + P.vx * k));
+  if (P.mode === 'idle' && Math.random() < 0.0015 * k && P.jumpCd < 0) { jump(0.7); P.jumpCd = 3; }
+}
+
+// ---------- drawing ----------
+let t = 0, walkDist = 0, squash = 0, swing = 0, swingV = 0, blinkT = 0, nextBlink = 2, zT = 0, lastT = 0;
+function drawSprite(name, x, y, sx, sy, rot, pivot) {
+  name = sprite(name); const im = SPR[name], m = META[name], D = BASE_D * scale;
+  const w = m.w * D, h = m.h * D, ax = m.ax * D;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.scale(sx, sy);
+  ctx.drawImage(im, -ax, pivot === 'feet' ? -h : -h * 0.33, w, h);
+  ctx.restore();
+}
+
+function frame(now) {
+  const dt = Math.min((now - (lastT || now)) / 1000, 0.05); lastT = now; t += dt;
+  listen(dt); physics(dt);
+  ctx.clearRect(0, 0, innerWidth, innerHeight);
+  const D = BASE_D * scale, m = P.mode, standH = META.stand.h * D;
+  nextBlink -= dt; if (nextBlink < 0) { blinkT = 0.14; nextBlink = 2 + Math.random() * 3.5; }
+  blinkT -= dt; waveT -= dt;
+
+  let name = 'stand', sx = 1, sy = 1, rot = 0, oy = 0, pivot = 'feet', px = P.x, py = P.y, blendTo = null, blendK = 0;
+  if (m === 'drag') {
+    name = 'lifted'; pivot = 'chest'; px = mouse.x; py = mouse.y;
+    swingV += (-P.vx * 0.01 - swing) * 0.15; swingV *= 0.86; swing += swingV; rot = swing;
+  } else {
+    swing = 0;
+    if (m === 'walk') {
+      walkDist += Math.abs(P.vx) * dt * 60;
+      const running = Math.abs(P.vx) > 3.6 && CFG.runR && CFG.runL;
+      const fr = running ? (P.facing > 0 ? CFG.runR : CFG.runL) : (P.facing > 0 ? CFG.walkR : CFG.walkL);
+      const stepLen = (fr.length >= 4 ? 22 : 26) * (running ? 1.3 : 1);
+      const ph = walkDist / (stepLen * scale / 0.75), idx = Math.floor(ph) % fr.length, frac = ph - Math.floor(ph);
+      name = fr[idx]; blendTo = fr.length > 1 ? fr[(idx + 1) % fr.length] : null;
+      blendK = Math.max(0, (frac - 0.65) / 0.35); blendK = blendK * blendK * (3 - 2 * blendK);
+      const stepFrac = (ph % 2) / 2;
+      oy = (-Math.sin(stepFrac * Math.PI * 2 - Math.PI / 2) * 2.5 - 2.5) * scale / 0.75;
+      rot = P.facing * 0.02;
+    } else if (m === 'air') {
+      name = P.vy > 7 ? 'lifted' : 'jump';
+      const st = Math.max(-0.06, Math.min(0.08, Math.abs(P.vy) * 0.004));
+      sy = 1 + st; sx = 1 - st * 0.6; rot = P.vx * 0.01;
+    } else if (m === 'dance') {
+      name = danceFrame; beatPulse *= Math.pow(0.03, dt);
+      sy = 1 - beatPulse * 0.07; sx = 1 + beatPulse * 0.05;
+      rot = (danceFrame === 'dance_c' ? 1 : -1) * 0.05 + Math.sin(t * 3.5) * 0.02;
+      oy = -beatPulse * 5 * scale;
+    } else if (m === 'sit' || m === 'sleep') {
+      name = m; sy = 1 + Math.sin(t * (m === 'sleep' ? 1.3 : 2)) * 0.01;
+      if (m === 'sleep') { zT -= dt; if (zT < 0) { zT = 1.1; emit('z', 1, P.x + 30 * scale, P.y - META[sprite('sleep')].h * D * 0.9); } }
+    } else {
+      name = waveT > 0 ? 'wave' : (blinkT > 0 ? 'blink' : 'stand');
+      sy = 1 + Math.sin(t * 2.2) * 0.01; sx = 1 - Math.sin(t * 2.2) * 0.005;
+      if (waveT > 0) rot = Math.sin(t * 9) * 0.015;
+    }
+    if (Math.abs(squash) > 0.002) { const q = squash; sy *= 1 - q * 0.25; sx *= 1 + q * 0.2; squash *= Math.pow(0.0008, dt); }
+  }
+
+  // shadow on the ground (shrinks when she is up in the air)
+  if (m !== 'drag') {
+    const lift = Math.max(0, ground() - P.y), k = Math.max(0.2, 1 - lift / 300);
+    const sw = (m === 'sit' || m === 'sleep' ? META[sprite('sit')].w * D * 0.4 : META.stand.w * D * 0.42) * k;
+    ctx.save(); ctx.globalAlpha = 0.2 * k; ctx.fillStyle = '#000';
+    ctx.beginPath(); ctx.ellipse(P.x, ground() - 1, sw, 5 * scale / 0.75, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  }
+  if (blendTo && blendK > 0.01) {
+    ctx.globalAlpha = 1 - blendK; drawSprite(name, px, py + oy, sx, sy, rot, pivot);
+    ctx.globalAlpha = blendK; drawSprite(blendTo, px, py + oy, sx, sy, rot, pivot); ctx.globalAlpha = 1;
+  } else drawSprite(name, px, py + oy, sx, sy, rot, pivot);
+  drawn = { name, px, py: py + oy, sx, sy, rot, pivot };
+
+  // particles
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i]; p.life++; p.x += p.vx; p.y += p.vy; if (p.kind !== 'z') p.vy += 0.02;
+    const a = 1 - p.life / p.max; if (a <= 0) { parts.splice(i, 1); continue; }
+    ctx.globalAlpha = a; ctx.font = `bold ${p.size * (0.35 + scale * 0.6)}px "Segoe UI Symbol", "Segoe UI", sans-serif`;
+    ctx.fillStyle = p.kind === 'z' ? '#5b6cff' : `hsl(${p.hue},90%,65%)`; ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 3;
+    ctx.strokeText(p.ch, p.x, p.y); ctx.fillText(p.ch, p.x, p.y);
+  }
+  ctx.globalAlpha = 1;
+
+  // speech bubble above her head
+  if (bubble) {
+    bubble.t += dt; const k = Math.min(1, bubble.t * 6) * Math.min(1, (bubble.dur - bubble.t) * 4);
+    if (bubble.t > bubble.dur) bubble = null; else {
+      const fs = 8.5 + 3.5 * scale / 0.75;          // ~10.6px at small, 12px at large
+      ctx.save(); ctx.globalAlpha = Math.max(0, k);
+      ctx.font = `600 ${fs}px "Segoe UI", Tahoma, sans-serif`; ctx.direction = 'rtl';
+      const w = ctx.measureText(bubble.text).width + fs * 1.4, h = fs * 2.0;
+      const headY = m === 'drag' ? mouse.y - standH * 0.4 : (m === 'sit' || m === 'sleep') ? P.y - META[sprite('sit')].h * D : P.y + oy - standH;
+      const cx = m === 'drag' ? mouse.x : P.x;
+      const bx = Math.max(5, Math.min(innerWidth - w - 5, cx - w / 2)), by = Math.max(4, headY - h - 8 + (1 - k) * 6);
+      ctx.fillStyle = '#fff'; ctx.strokeStyle = '#2b1a14'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.roundRect(bx, by, w, h, h / 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx - 4, by + h - 1); ctx.lineTo(cx + 1, by + h + 6); ctx.lineTo(cx + 5, by + h - 1); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(cx - 4, by + h); ctx.lineTo(cx + 1, by + h + 6); ctx.lineTo(cx + 5, by + h); ctx.stroke();
+      ctx.fillStyle = '#2b1a14'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(bubble.text, bx + w / 2, by + h / 2 + 1);
+      ctx.restore();
+    }
+  }
+  requestAnimationFrame(frame);
+}
+function start() { started = true; startAudio(); requestAnimationFrame(frame); setTimeout(() => say(CFG.welcome || 'أهلاً! 👋', 3), 1200); }
+</script></body></html>
