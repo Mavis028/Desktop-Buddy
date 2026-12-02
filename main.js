@@ -21,8 +21,12 @@ function saveSettings(o) { try { fs.writeFileSync(settingsFile(), JSON.stringify
 const saved = loadSettings();
 let sizeName = SIZES[saved.size3] ? saved.size3 : 'small';     // small is the default size
 let follow = saved.follow !== false, forceDance = false, sound = saved.sound !== false;
+// reminders and focus sessions (changed in the Settings window)
+const PREF_DEFAULTS = { focusLabel: 'شغل', focusMin: 25, breakMin: 5, waterOn: true, waterMin: 60, moveOn: true, moveMin: 90 };
+let prefs = { ...PREF_DEFAULTS, ...(saved.prefs || {}) };
+let focus = { phase: null, endsAt: 0, label: '' };      // reported by the character window
 let current = saved.character || 'girl';
-let win, tray, maker, makerEdit = null, ignoring = true;
+let win, tray, maker, makerEdit = null, settingsWin, ignoring = true;
 
 // ---------------- characters ----------------
 function charPath(id) { return BUILTIN.includes(id) ? path.join(__dirname, 'assets', 'chars', id + '.json') : path.join(charsDir(), id + '.json'); }
@@ -137,6 +141,28 @@ ipcMain.handle('maker-save', (_e, c, editId) => {
   return { ok: true };
 });
 
+// ---------------- settings window ----------------
+function openSettings() {
+  if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.focus(); return; }
+  settingsWin = new BrowserWindow({ width: 620, height: 600, resizable: true, title: 'الإعدادات – Desktop Buddy', autoHideMenuBar: true,
+    icon: path.join(__dirname, 'assets', 'icon.png'), backgroundColor: '#14161c',
+    webPreferences: { preload: path.join(__dirname, 'settings-preload.js') } });
+  settingsWin.loadFile('settings.html');
+}
+ipcMain.handle('prefs-get', () => prefs);
+ipcMain.handle('prefs-save', (_e, p) => {
+  prefs = { ...PREF_DEFAULTS, ...p }; saveSettings({ prefs });
+  win.webContents.send('settings', { scale: SIZES[sizeName], follow, sound, prefs });
+  return true;
+});
+ipcMain.on('prefs-test', () => cmd('remind', 'water'));
+ipcMain.on('focus-state', (_e, f) => { focus = f; updateTray(); });
+const mmss = ms => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+function updateTray() {
+  if (!tray) return;
+  tray.setToolTip(focus.phase ? `Desktop Buddy – ${focus.phase === 'focus' ? focus.label : 'بريك'} ${mmss(focus.endsAt - Date.now())}` : 'Desktop Buddy');
+}
+
 // ---------------- window ----------------
 const area = () => screen.getPrimaryDisplay().workArea;
 function createWindow() {
@@ -151,14 +177,14 @@ function createWindow() {
   win.setAlwaysOnTop(true, 'screen-saver');
   win.setIgnoreMouseEvents(true, { forward: true });
   win.loadFile('index.html');
-  win.webContents.on('did-finish-load', () => { win.webContents.send('settings', { scale: SIZES[sizeName], follow, sound }); sendCharacter(); });
+  win.webContents.on('did-finish-load', () => { win.webContents.send('settings', { scale: SIZES[sizeName], follow, sound, prefs }); sendCharacter(); });
   win.once('ready-to-show', () => win.showInactive());
   const fit = () => { const a = area(); win.setBounds({ x: a.x, y: a.y, width: a.width, height: a.height }); };
   screen.on('display-metrics-changed', fit); screen.on('display-added', fit); screen.on('display-removed', fit);
 }
 
 const cmd = (type, value) => win && win.webContents.send('cmd', { type, value });
-function setSize(name) { sizeName = name; saveSettings({ size3: name }); win.webContents.send('settings', { scale: SIZES[name], follow, sound }); }
+function setSize(name) { sizeName = name; saveSettings({ size3: name }); win.webContents.send('settings', { scale: SIZES[name], follow, sound, prefs }); }
 
 // mouse goes through the window everywhere except over the character
 ipcMain.on('hover', (_e, over) => {
@@ -182,6 +208,11 @@ function buildMenu() {
     ] },
     { type: 'separator' },
     { label: 'المشي ورا الماوس  (Follow mouse)', type: 'checkbox', checked: follow, click: (i) => { follow = i.checked; saveSettings({ follow }); cmd('follow', follow); } },
+    focus.phase
+      ? { label: `⏹️ وقّف الجلسة  (${focus.phase === 'focus' ? focus.label : 'بريك'} – فاضل ${mmss(focus.endsAt - Date.now())})`, click: () => cmd('focus-stop') }
+      : { label: `⏱️ ابدأ جلسة ${prefs.focusLabel}  (${prefs.focusMin} د)`, click: () => cmd('focus-start') },
+    { label: '⚙️ الإعدادات  (Settings)', click: openSettings },
+    { type: 'separator' },
     { label: '🔊 أصوات  (Sounds)', type: 'checkbox', checked: sound, click: (i) => { sound = i.checked; saveSettings({ sound }); cmd('sound', sound); } },
     { label: 'رقص  (Dance)', type: 'checkbox', checked: forceDance, click: (i) => { forceDance = i.checked; cmd('dance', forceDance); } },
     { label: 'نط  (Jump)', click: () => cmd('jump') },
@@ -203,12 +234,13 @@ app.whenReady().then(() => {
   });
   createWindow();
   if (process.env.BUDDY_TEST_MAKER) openMaker(process.env.BUDDY_TEST_EDIT || null);
+  if (process.env.BUDDY_TEST_SETTINGS) openSettings();
   if (process.env.BUDDY_TEST_SHARE) setTimeout(shareCurrent, 1500);
   if (process.env.BUDDY_TEST_IMPORT) setTimeout(() => importChar(process.env.BUDDY_TEST_IMPORT).then(() => console.log('IMPORTED ' + current)), 1500);
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray.png')));
   tray.setToolTip('Desktop Buddy');
   tray.on('click', () => buildMenu().popup());
   tray.setContextMenu(buildMenu());
-  setInterval(() => tray.setContextMenu(buildMenu()), 3000);
+  setInterval(() => { tray.setContextMenu(buildMenu()); updateTray(); }, 3000);
 });
 app.on('window-all-closed', () => app.quit());

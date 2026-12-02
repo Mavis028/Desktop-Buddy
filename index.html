@@ -43,7 +43,48 @@ const P = { x: innerWidth - 250, y: -40, vx: 0, vy: 0, onGround: false, facing: 
             rest: 0, nearT: 0, jumpCd: 0, idleT: 3, walkTarget: null };
 const ground = () => innerHeight - 2;
 
-window.pet.on('settings', s => { scale = s.scale; follow = s.follow; if (s.sound !== undefined) soundOn = s.sound; });
+window.pet.on('settings', s => { scale = s.scale; follow = s.follow; if (s.sound !== undefined) soundOn = s.sound; if (s.prefs) setPrefs(s.prefs); });
+
+// ---------- reminders & focus sessions ----------
+let PREFS = { focusLabel: 'شغل', focusMin: 25, breakMin: 5, waterOn: true, waterMin: 60, moveOn: true, moveMin: 90 };
+let nextWater = 0, nextMove = 0;
+const F = { phase: null, endsAt: 0, cycle: 0, danceUntil: 0 };
+function setPrefs(p) {
+  const old = PREFS; PREFS = { ...PREFS, ...p }; const now = Date.now();
+  if (!nextWater || old.waterMin !== PREFS.waterMin || !old.waterOn) nextWater = now + PREFS.waterMin * 60000;
+  if (!nextMove || old.moveMin !== PREFS.moveMin || !old.moveOn) nextMove = now + PREFS.moveMin * 60000;
+}
+// Arabic minutes: 1 دقيقة، 2 دقيقتين، 3-10 دقايق، 11+ دقيقة
+const mins = n => n === 1 ? 'دقيقة' : n === 2 ? 'دقيقتين' : n <= 10 ? `${n} دقايق` : `${n} دقيقة`;
+const fmt = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+function reportFocus() { window.pet.focusState && window.pet.focusState({ phase: F.phase, endsAt: F.endsAt, label: PREFS.focusLabel }); }
+function focusStart() {
+  F.phase = 'focus'; F.endsAt = Date.now() + PREFS.focusMin * 60000; F.cycle = (F.cycle || 0) + 1;
+  wakeUp(); say(F.cycle > 1 ? `يلا نرجع لل${PREFS.focusLabel} 💪` : `يلا نبدأ ${PREFS.focusLabel}! ${mins(PREFS.focusMin)} 💪`, 3); sfx('hello'); reportFocus();
+}
+function focusStop() { if (!F.phase) return; F.phase = null; F.cycle = 0; F.danceUntil = 0; say('تمام، وقفنا 👍', 2); reportFocus(); }
+function remind(kind) {
+  wakeUp();
+  if (kind === 'water') { say(pick(['اشرب مية 💧', 'وقت كوباية مية 🥤', 'متنساش تشرب مية 💧']), 6); for (let i = 0; i < 6; i++) setTimeout(() => emit('drop', 1, P.x, P.y - META.stand.h * BASE_D * scale), i * 180); }
+  else { say(pick(['قوم اتحرك شوية 🚶', 'فرد ضهرك 🙆', 'اتمشى دقيقتين 🚶‍♀️']), 6); if (P.onGround) jump(0.8); }
+  waveT = 2; sfx('hello');
+}
+function tickTimers() {
+  const now = Date.now(), busy = P.mode === 'drag' || P.mode === 'splat' || P.mode === 'air';
+  if (F.phase && now >= F.endsAt) {
+    if (F.phase === 'focus') {
+      F.phase = 'break'; F.endsAt = now + PREFS.breakMin * 60000; F.danceUntil = now + 20000;
+      say(`خلصت! خد بريك ${mins(PREFS.breakMin)} 🎉`, 4); sfx('happy'); if (P.onGround) jump(1);
+    } else focusStart();
+    reportFocus();
+  }
+  if (PREFS.waterOn && now >= nextWater && !busy) { remind('water'); nextWater = now + PREFS.waterMin * 60000; }
+  if (PREFS.moveOn && now >= nextMove && !busy) {
+    if (F.phase === 'focus') nextMove = F.endsAt + 30000;            // don't interrupt a focus session
+    else { remind('move'); nextMove = now + PREFS.moveMin * 60000; }
+  }
+}
+const breakDance = () => F.phase === 'break' && Date.now() < F.danceUntil;
 
 // ---------- cartoon sound effects (made on the fly, no sound files) ----------
 let AC = null, soundOn = true;
@@ -77,6 +118,9 @@ function sfx(name, strength = 1) {
 let forceDance = false;
 window.pet.on('cmd', c => {
   if (c.type === 'follow') follow = c.value;
+  if (c.type === 'focus-start') focusStart();
+  if (c.type === 'focus-stop') focusStop();
+  if (c.type === 'remind') remind(c.value);
   if (c.type === 'sound') { soundOn = c.value; if (soundOn) sfx('hello'); }
   if (c.type === 'dance') { forceDance = c.value; if (forceDance) say(CFG.dance || 'يلا نرقص! 🎶', 2); }
   if (c.type === 'jump') { wakeUp(); jump(1.2); }
@@ -103,7 +147,7 @@ function emit(kind, n, x, y) {
   for (let i = 0; i < n; i++) parts.push({ kind, x: x + (Math.random() - .5) * 40 * scale, y,
     vx: kind === 'z' ? 0.4 + Math.random() * .3 : (Math.random() - .5) * 2, vy: kind === 'z' ? -0.6 : -1.5 - Math.random() * 2,
     life: 0, max: kind === 'z' ? 110 : 60 + Math.random() * 40,
-    ch: kind === 'heart' ? '♥' : kind === 'z' ? 'Z' : ['♪', '♫', '♬', '♩'][Math.floor(Math.random() * 4)],
+    ch: kind === 'heart' ? '♥' : kind === 'z' ? 'Z' : kind === 'drop' ? '💧' : ['♪', '♫', '♬', '♩'][Math.floor(Math.random() * 4)],
     hue: kind === 'heart' ? 340 + Math.random() * 20 : Math.random() * 360, size: kind === 'z' ? 13 + Math.random() * 8 : 14 + Math.random() * 10 });
 }
 
@@ -170,6 +214,7 @@ addEventListener('mouseup', e => {
     if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; wakeUp(); jump(1.1); say(CFG.jump || 'هوب! 🦘', 1.2); }
     else clickTimer = setTimeout(() => {
       clickTimer = null;
+      if (F.phase === 'focus') { say(pick(['ركّز! 💪', 'أنا معاك 😊', `فاضل ${fmt(F.endsAt - Date.now())} ⏳`]), 2); return; }
       if (P.mode === 'sleep' || P.mode === 'sit') { wakeUp(); return; }
       P.rest = 0; waveT = 1.8; say(pick(CFG.hello)); sfx('hello'); emit('heart', 6, P.x, P.y - META.stand.h * BASE_D * scale * 0.7);
     }, 260);
@@ -213,7 +258,7 @@ function listen(dt) {
     if (musicOn && bass > avg * 1.22 && bass > 0.3 && now - lastBeat > 280) { lastBeat = now; onBeat(Math.min(1, (bass - avg) / (avg + .01) * 2)); }
     if (musicOn && now - lastBeat > 900) { lastBeat = now; onBeat(0.4); }
   }
-  if (forceDance && !musicOn) { fakeBeat += dt; if (fakeBeat > 0.5) { fakeBeat = 0; onBeat(0.6); } }
+  if ((forceDance || breakDance()) && !musicOn) { fakeBeat += dt; if (fakeBeat > 0.5) { fakeBeat = 0; onBeat(0.6); } }
 }
 
 // ---------- cartoon crashes ----------
@@ -230,7 +275,7 @@ function physics(dt) {
   const k = dt * 60, G = ground(), half = META.stand.w * BASE_D * scale * 0.4;
   const minX = half, maxX = innerWidth - half;
   P.jumpCd -= dt;
-  const dancing = musicOn || forceDance;
+  const dancing = musicOn || forceDance || breakDance();
 
   if (P.mode === 'drag') {
     dragHist.push({ x: mouse.x, y: mouse.y, t: performance.now() }); if (dragHist.length > 6) dragHist.shift();
@@ -265,6 +310,9 @@ function physics(dt) {
     return;
   }
   P.y = G;
+  // focus session: sit calmly next to you, no walking, no sleeping
+  if (F.phase === 'focus') { if (P.mode !== 'focus') squash = 0.15; P.mode = 'focus'; P.vx = 0; P.rest = 0; mouse.moved = false; return; }
+  if (P.mode === 'focus') P.mode = 'idle';
   // resting: no mouse movement for a while -> sit, then sleep
   if (mouse.moved || dancing) { if (mouse.moved && (P.mode === 'sit' || P.mode === 'sleep')) wakeUp(); P.rest = 0; }
   else if (P.mode === 'idle' || P.mode === 'sit' || P.mode === 'sleep') P.rest += dt;
@@ -318,7 +366,7 @@ function drawSprite(name, x, y, sx, sy, rot, pivot) {
 
 function frame(now) {
   const dt = Math.min((now - (lastT || now)) / 1000, 0.05); lastT = now; t += dt;
-  listen(dt); physics(dt);
+  listen(dt); tickTimers(); physics(dt);
   const D = BASE_D * scale, m = P.mode, standH = META.stand.h * D;
   nextBlink -= dt; if (nextBlink < 0) { blinkT = 0.14; nextBlink = 2 + Math.random() * 3.5; }
   blinkT -= dt; waveT -= dt; shakeT -= dt; petT -= dt;
@@ -367,6 +415,8 @@ function frame(now) {
       sy = 1 - beatPulse * 0.07; sx = 1 + beatPulse * 0.05;
       rot = (danceFrame === 'dance_c' ? 1 : -1) * 0.05 + Math.sin(t * 3.5) * 0.02;
       oy = -beatPulse * 5 * scale;
+    } else if (m === 'focus') {
+      name = 'sit'; sy = 1 + Math.sin(t * 1.6) * 0.008;
     } else if (m === 'sit' || m === 'sleep') {
       name = m; sy = 1 + Math.sin(t * (m === 'sleep' ? 1.3 : 2)) * 0.01;
       if (m === 'sleep') { zT -= dt; if (zT < 0) { zT = 1.1; emit('z', 1, P.x + 30 * scale, P.y - META[sprite('sleep')].h * D * 0.9); } }
@@ -423,7 +473,23 @@ function frame(now) {
   }
   ctx.globalAlpha = 1;
 
-  // speech bubble above her head
+  // where her head is right now
+  const lowPose = m === 'sit' || m === 'sleep' || m === 'focus';
+  const headTop = m === 'drag' ? mouse.y - standH * 0.4 : lowPose ? P.y - META[sprite('sit')].h * D : P.y + oy - standH;
+  const headX = m === 'drag' ? mouse.x : P.x;
+  // countdown above her head during a focus session or a break
+  let pillH = 0;
+  if (F.phase) {
+    const fs2 = 8 + 3 * scale / 0.75, label = (F.phase === 'focus' ? '⏱️ ' + PREFS.focusLabel : '☕ بريك') + '  ' + fmt(F.endsAt - Date.now());
+    ctx.save(); ctx.font = `700 ${fs2}px "Segoe UI", Tahoma, sans-serif`; ctx.direction = 'rtl';
+    const w = ctx.measureText(label).width + fs2 * 1.3, h = fs2 * 1.8;
+    const bx = Math.max(5, Math.min(innerWidth - w - 5, headX - w / 2)), by = Math.max(4, headTop - h - 6);
+    ctx.fillStyle = F.phase === 'focus' ? '#ff7a59' : '#3cba78'; ctx.strokeStyle = 'rgba(0,0,0,.25)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(bx, by, w, h, h / 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, bx + w / 2, by + h / 2 + 1);
+    ctx.restore(); pillH = h + 6;
+  }
+  // speech bubble above her head (and above the countdown)
   if (bubble) {
     bubble.t += dt; const k = Math.min(1, bubble.t * 6) * Math.min(1, (bubble.dur - bubble.t) * 4);
     if (bubble.t > bubble.dur) bubble = null; else {
@@ -431,9 +497,8 @@ function frame(now) {
       ctx.save(); ctx.globalAlpha = Math.max(0, k);
       ctx.font = `600 ${fs}px "Segoe UI", Tahoma, sans-serif`; ctx.direction = 'rtl';
       const w = ctx.measureText(bubble.text).width + fs * 1.4, h = fs * 2.0;
-      const headY = m === 'drag' ? mouse.y - standH * 0.4 : (m === 'sit' || m === 'sleep') ? P.y - META[sprite('sit')].h * D : P.y + oy - standH;
-      const cx = m === 'drag' ? mouse.x : P.x;
-      const bx = Math.max(5, Math.min(innerWidth - w - 5, cx - w / 2)), by = Math.max(4, headY - h - 8 + (1 - k) * 6);
+      const cx = headX;
+      const bx = Math.max(5, Math.min(innerWidth - w - 5, cx - w / 2)), by = Math.max(4, headTop - pillH - h - 8 + (1 - k) * 6);
       ctx.fillStyle = '#fff'; ctx.strokeStyle = '#2b1a14'; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.roundRect(bx, by, w, h, h / 2); ctx.fill(); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(cx - 4, by + h - 1); ctx.lineTo(cx + 1, by + h + 6); ctx.lineTo(cx + 5, by + h - 1); ctx.closePath(); ctx.fill();
