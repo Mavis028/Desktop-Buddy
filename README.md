@@ -2,7 +2,7 @@
 
 A little character that lives on your Windows desktop. It walks after your mouse, jumps, dances to whatever music is playing, falls asleep when you leave it alone, and you can pick it up and throw it.
 
-Two characters come built in (**the girl** and **the chef**). With the **Character Maker** anyone can make their own from AI-generated pictures and share it with friends as a small `.buddy` file.
+One character comes built in (**the girl**). With the **Character Maker** anyone can make their own from AI-generated pictures and share it with friends as a small `.buddy` file.
 
 <p dir="rtl">
 
@@ -54,7 +54,7 @@ npm run build:win   # builds dist/Desktop Buddy-win32-x64 (build on Windows so t
 | `main.js` | Electron main process: a transparent, always-on-top, click-through window over the work area; tray + right-click menu; settings; loading, sharing and importing characters; runs the background-removal model. |
 | `index.html` | The character: physics (gravity, jumping, throwing), walking after the mouse, sit/sleep, blinking, speech bubbles, and dancing to the computer's sound (Web Audio, system-audio loopback). Mouse clicks pass through everywhere except over the character (hit-tested against each sprite's alpha). |
 | `maker.html` | Character Maker: removes the background (flood fill + U²-Net-p via `onnxruntime-node`, all offline), splits sprite sheets into poses, builds sprites and anchors, saves a character. |
-| `assets/chars/*.json` | Built-in characters. A character is one JSON: sprites as PNG data URLs, per-sprite size/anchor, walk cycles and phrases. `.buddy` files use the same format. |
+| `assets/chars/*.json` | Built-in character (the girl). A character is one JSON: sprites as PNG data URLs, per-sprite size/anchor, walk cycles and phrases. `.buddy` files use the same format. |
 | `vendor/u2netp.onnx` | Small background-removal model (U²-Net, Apache-2.0). |
 | `tools/` | One-off Python helpers used to cut out the built-in characters. |
 

@@ -1,4 +1,4 @@
-# Cuts every pose out of a 4x2 sprite sheet (used for the chef).
+# Cuts every pose out of a 4x2 sprite sheet.
 # One-off helper used while building the built-in characters; file paths are
 # hard-coded and need editing before reuse. The app's Character Maker does this for users.
 import numpy as np, cv2

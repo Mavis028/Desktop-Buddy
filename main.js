@@ -10,7 +10,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 const SIZES = { small: 0.45, medium: 0.6, large: 0.75 };
-const BUILTIN = ['girl', 'chef'];
+const BUILTIN = ['girl'];
 // personal characters: nobody can edit them or share copies of them from the app
 const LOCKED = ['girl'];
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
@@ -29,7 +29,7 @@ function charPath(id) { return BUILTIN.includes(id) ? path.join(__dirname, 'asse
 function readChar(id) { try { return JSON.parse(fs.readFileSync(charPath(id), 'utf8')); } catch { return null; } }
 function validChar(c) { return c && c.meta && c.data && c.cfg && c.meta.stand && c.data.stand && Array.isArray(c.cfg.walkR) && Array.isArray(c.cfg.walkL); }
 function listChars() {
-  const out = BUILTIN.map(id => ({ id, name: { girl: 'البنت', chef: 'الشيف' }[id], builtin: true }));
+  const out = BUILTIN.map(id => ({ id, name: { girl: 'البنت' }[id], builtin: true }));
   try {
     for (const f of fs.readdirSync(charsDir())) if (f.endsWith('.json')) {
       try { const c = JSON.parse(fs.readFileSync(path.join(charsDir(), f), 'utf8')); if (validChar(c)) out.push({ id: f.slice(0, -5), name: c.name || 'شخصية' }); } catch {}

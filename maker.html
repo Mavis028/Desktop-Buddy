@@ -393,7 +393,7 @@ function build() {
     welcome: hello[0] || 'أهلاً! 👋', dance: 'يلا نرقص! 🎶', jump: 'هوب! 🦘' };
   if (editing) {
     const base = editing.char, bc = base.cfg || {};
-    // keep what the maker has no slot for (e.g. the chef's running frames) and the character's own phrases
+    // keep what the maker has no slot for (e.g. running frames from an imported character) and the character's own phrases
     for (const n in base.meta) if (!meta[n]) { meta[n] = base.meta[n]; data[n] = base.data[n]; }
     if (base.data.dance_b && assigned.dance_a && assigned.dance_a.fromBase) { meta.dance_b = base.meta.dance_b; data.dance_b = base.data.dance_b; }
     if (bc.runR && bc.runL) { cfg.runR = bc.runR; cfg.runL = bc.runL; }
