@@ -25,8 +25,10 @@ let follow = saved.follow !== false, forceDance = false, sound = saved.sound !==
 const PREF_DEFAULTS = { focusLabel: 'شغل', focusMin: 25, breakMin: 5, waterOn: true, waterMin: 60, moveOn: true, moveMin: 90 };
 let prefs = { ...PREF_DEFAULTS, ...(saved.prefs || {}) };
 let focus = { phase: null, endsAt: 0, label: '' };      // reported by the character window
+// notes: { id, text, at (time to remind, or null = hold it now), fired }
+let notes = Array.isArray(saved.notes) ? saved.notes : [];
 let current = saved.character || 'girl';
-let win, tray, maker, makerEdit = null, settingsWin, ignoring = true;
+let win, tray, maker, makerEdit = null, settingsWin, notesWin, ignoring = true;
 
 // ---------------- characters ----------------
 function charPath(id) { return BUILTIN.includes(id) ? path.join(__dirname, 'assets', 'chars', id + '.json') : path.join(charsDir(), id + '.json'); }
@@ -163,6 +165,30 @@ function updateTray() {
   tray.setToolTip(focus.phase ? `Desktop Buddy – ${focus.phase === 'focus' ? focus.label : 'بريك'} ${mmss(focus.endsAt - Date.now())}` : 'Desktop Buddy');
 }
 
+// ---------------- notes & reminders ----------------
+function notesChanged() {
+  saveSettings({ notes });
+  if (win) win.webContents.send('notes', notes);
+  if (notesWin && !notesWin.isDestroyed()) notesWin.webContents.send('notes-changed');
+}
+function openNotes() {
+  if (notesWin && !notesWin.isDestroyed()) { notesWin.focus(); return; }
+  notesWin = new BrowserWindow({ width: 520, height: 600, title: 'ملاحظة / تذكير – Desktop Buddy', autoHideMenuBar: true,
+    icon: path.join(__dirname, 'assets', 'icon.png'), backgroundColor: '#14161c',
+    webPreferences: { preload: path.join(__dirname, 'note-preload.js') } });
+  notesWin.loadFile('note.html');
+}
+ipcMain.handle('notes-list', () => notes);
+ipcMain.handle('notes-add', (_e, n) => {
+  const text = String(n && n.text || '').trim().slice(0, 120); if (!text) return false;
+  const at = n.at && Number.isFinite(+n.at) ? +n.at : null;
+  notes.push({ id: 'n' + Date.now().toString(36), text, at, fired: false });
+  notesChanged(); return true;
+});
+ipcMain.handle('notes-remove', (_e, id) => { notes = notes.filter(n => n.id !== id); notesChanged(); return true; });
+ipcMain.on('note-fired', (_e, id) => { const n = notes.find(x => x.id === id); if (n && !n.fired) { n.fired = true; notesChanged(); } });
+ipcMain.on('note-done', (_e, id) => { notes = notes.filter(n => n.id !== id); notesChanged(); });
+
 // ---------------- window ----------------
 const area = () => screen.getPrimaryDisplay().workArea;
 function createWindow() {
@@ -177,7 +203,7 @@ function createWindow() {
   win.setAlwaysOnTop(true, 'screen-saver');
   win.setIgnoreMouseEvents(true, { forward: true });
   win.loadFile('index.html');
-  win.webContents.on('did-finish-load', () => { win.webContents.send('settings', { scale: SIZES[sizeName], follow, sound, prefs }); sendCharacter(); });
+  win.webContents.on('did-finish-load', () => { win.webContents.send('settings', { scale: SIZES[sizeName], follow, sound, prefs }); sendCharacter(); win.webContents.send('notes', notes); });
   win.once('ready-to-show', () => win.showInactive());
   const fit = () => { const a = area(); win.setBounds({ x: a.x, y: a.y, width: a.width, height: a.height }); };
   screen.on('display-metrics-changed', fit); screen.on('display-added', fit); screen.on('display-removed', fit);
@@ -211,6 +237,7 @@ function buildMenu() {
     focus.phase
       ? { label: `⏹️ وقّف الجلسة  (${focus.phase === 'focus' ? focus.label : 'بريك'} – فاضل ${mmss(focus.endsAt - Date.now())})`, click: () => cmd('focus-stop') }
       : { label: `⏱️ ابدأ جلسة ${prefs.focusLabel}  (${prefs.focusMin} د)`, click: () => cmd('focus-start') },
+    { label: '📝 ملاحظة / تذكير  (Note)', click: openNotes },
     { label: '⚙️ الإعدادات  (Settings)', click: openSettings },
     { type: 'separator' },
     { label: '🔊 أصوات  (Sounds)', type: 'checkbox', checked: sound, click: (i) => { sound = i.checked; saveSettings({ sound }); cmd('sound', sound); } },
@@ -235,6 +262,7 @@ app.whenReady().then(() => {
   createWindow();
   if (process.env.BUDDY_TEST_MAKER) openMaker(process.env.BUDDY_TEST_EDIT || null);
   if (process.env.BUDDY_TEST_SETTINGS) openSettings();
+  if (process.env.BUDDY_TEST_NOTES) openNotes();
   if (process.env.BUDDY_TEST_SHARE) setTimeout(shareCurrent, 1500);
   if (process.env.BUDDY_TEST_IMPORT) setTimeout(() => importChar(process.env.BUDDY_TEST_IMPORT).then(() => console.log('IMPORTED ' + current)), 1500);
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray.png')));
